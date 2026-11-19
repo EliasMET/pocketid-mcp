@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Status</h1>
+<div class="card">
+<table>
+  <tr><th>Pocket-ID-API</th><td>{% if api_ok %}<span class="ok">erreichbar</span>{% else %}<span class="bad">Fehler: {{ api_error }}</span>{% endif %}</td></tr>
+  <tr><th>API-Schlüssel</th><td>
+    {% if key %}„{{ key.name }}“, läuft ab {{ key.expiresAt[:10] }}
+      {% if days_left is not none %}(<span class="{% if days_left < 14 %}bad{% elif days_left < 45 %}warn{% else %}ok{% endif %}">noch {{ days_left }} Tage</span>){% endif %}
+      {% if key.lastUsedAt %}<br><span class="muted">zuletzt benutzt {{ key.lastUsedAt[:16].replace('T',' ') }}</span>{% endif %}
+    {% else %}<span class="warn">Kein Schlüssel mit dem Namen „{{ key_name }}“ gefunden – Ablaufdatum unbekannt.</span>{% endif %}
+  </td></tr>
+  <tr><th>Erlaubte Gruppen</th><td>{{ cfg.allowed_groups|join(', ') }}</td></tr>
+  <tr><th>Geschützt</th><td>Client <code>{{ cfg.oidc_client_id[:8] }}…</code> (dieser MCP), Gruppen {{ cfg.protected_groups|join(', ') }}, eigenes Konto{% if cfg.protected_users %}, {{ cfg.protected_users|join(', ') }}{% endif %}</td></tr>
+  <tr><th>MCP-Adresse</th><td><code>{{ cfg.public_url }}/mcp</code></td></tr>
+</table>
+</div>
+<form method="post" class="card row">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if paused %}
+  <span>Ändernde Werkzeuge sind <b>gesperrt</b>.</span><button class="primary" name="paused" value="0">Pause beenden</button>
+  {% else %}
+  <span>Notaus: alle ändernden Werkzeuge sofort sperren (lesen geht weiter).</span><button class="danger" name="paused" value="1">Pausieren</button>
+  {% endif %}
+</form>
+<div class="card muted">Verbindung von Claude ganz trennen: in Pocket ID unter „Meine Apps“ den Zugriff für „Pocket-ID-MCP“ widerrufen.</div>
+{% endblock %}

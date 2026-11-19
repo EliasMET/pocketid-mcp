@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Freigabe: <code>{{ a.tool }}</code></h1>
+<div class="card">
+  <p>{% if spec %}{{ (spec.fn.__doc__ or '').strip() }}{% endif %}</p>
+  <table>
+    <tr><th>Angefragt von</th><td>{{ a.requested_by }} um {{ a.created_at|ts }}</td></tr>
+    <tr><th>Status</th><td>{{ a.status }}{% if a.status == 'ausstehend' %} · verfällt um {{ a.expires_at|ts }}{% endif %}</td></tr>
+    {% if a.decided_by %}<tr><th>Entschieden</th><td>{{ a.decided_by }} um {{ a.decided_at|ts }}</td></tr>{% endif %}
+    {% if a.error %}<tr><th>Fehler</th><td class="bad">{{ a.error }}</td></tr>{% endif %}
+  </table>
+</div>
+<div class="card"><h2>Argumente</h2><pre>{{ args|pretty }}</pre></div>
+{% if target or target_error %}
+<div class="card"><h2>Aktueller Stand des Ziels</h2>
+{% if target_error %}<p class="bad">{{ target_error }}</p>{% else %}<pre>{{ target|pretty }}</pre>{% endif %}
+</div>
+{% endif %}
+{% if a.status == 'ausstehend' %}
+<form method="post" class="card row">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="primary" name="action" value="approve">Freigeben und ausführen</button>
+  <button class="danger" name="action" value="deny">Ablehnen</button>
+</form>
+{% elif a.status == 'erledigt' %}
+<div class="card"><p class="ok">Ausgeführt. Claude holt das Ergebnis mit <code>freigabe_status</code> ab{% if a.fetched %} (bereits abgeholt){% endif %}.</p></div>
+{% endif %}
+{% endblock %}

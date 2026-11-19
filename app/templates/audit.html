@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Audit-Log</h1>
+<div class="card">
+<table>
+<tr><th>Zeit</th><th>Wer</th><th>Werkzeug</th><th>Stufe</th><th>Ergebnis</th><th>Argumente</th></tr>
+{% for e in items %}
+<tr>
+  <td style="white-space:nowrap">{{ e.ts|ts }}</td>
+  <td>{{ e.actor }}</td>
+  <td><code>{{ e.tool }}</code></td>
+  <td>{{ e.stage }}</td>
+  <td class="{% if e.outcome in ('abgelehnt','fehlgeschlagen') %}bad{% elif e.outcome == 'wartet' %}warn{% else %}ok{% endif %}">{{ e.outcome }}{% if e.detail %}<br><span class="muted">{{ e.detail }}</span>{% endif %}</td>
+  <td><code>{{ e.args }}</code></td>
+</tr>
+{% else %}<tr><td colspan="6" class="muted">Noch keine Einträge.</td></tr>
+{% endfor %}
+</table>
+</div>
+{% endblock %}

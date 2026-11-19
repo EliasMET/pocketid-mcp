@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Werkzeuge und Stufen</h1>
+<div class="card muted">
+  <b>frei</b>: läuft sofort. <b>Rückfrage</b>: läuft sofort, Claude ist aber angewiesen nachzufragen (Markierung als ändernd – Claude-Apps fragen dann vor dem Ausführen).
+  <b>Freigabe</b>: der Server wartet, bis du hier freigibst. <b>aus</b>: Werkzeug ist für Claude unsichtbar und gesperrt.
+  Unabhängig davon brauchen Admin-Rechte, Sperren, geschützte Gruppen und Callback-Änderungen immer eine Freigabe; Schutzliste (eigener Client, geschützte Gruppen, eigenes Konto) ist nie erlaubt.
+  Änderungen gelten sofort serverseitig; Claude sieht neue Markierungen nach dem nächsten Verbinden.
+</div>
+<form method="post">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+{% for area, items in areas.items() %}
+<div class="card">
+<h2>{{ area }}</h2>
+<table>
+{% for it in items %}
+<tr>
+  <td><code>{{ it.spec.name }}</code>{% if it.spec.read_only %} <span class="badge">lesend</span>{% endif %}<br><span class="muted">{{ it.doc }}</span></td>
+  <td style="white-space:nowrap">
+  {% if it.spec.fixed %}<span class="muted">{{ labels[it.stage] }} (fest)</span>{% else %}
+  <select name="stage_{{ it.spec.name }}">
+    {% for s in stages %}<option value="{{ s }}" {% if s == it.stage %}selected{% endif %}>{{ labels[s] }}{% if s == it.spec.default_stage %} (Standard){% endif %}</option>{% endfor %}
+  </select>{% if it.changed %} <span class="badge warn">geändert</span>{% endif %}
+  {% endif %}
+  </td>
+</tr>
+{% endfor %}
+</table>
+</div>
+{% endfor %}
+<p><button class="primary">Speichern</button></p>
+</form>
+{% endblock %}
