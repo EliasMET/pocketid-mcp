@@ -92,7 +92,7 @@ class FakePocketID:
                 return ok(self._user_out(self.users[uid]))
             if method == "PUT":
                 self.users[uid].update(body)
-                return ok(self._user_out(self.users[uid]))
+                return ok(self.users[uid] | {"userGroups": []})  # wie Pocket ID: ohne Gruppen
             if method == "DELETE":
                 del self.users[uid]
                 return httpx.Response(204)

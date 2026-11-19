@@ -53,6 +53,28 @@ async def test_path_tricks(server, fake, tool, args):
 
 
 # 3) E-Mail/Name geschützter Konten nur mit Freigabe; nicht auflösbare Schutzkonten = gesperrt
+@pytest.mark.parametrize(
+    "args",
+    [{"display_name": ""}, {"first_name": "X"}, {"locale": "de"}, {"email_verified": True}, {"username": "Alice"}],
+)
+async def test_protected_user_any_field_needs_approval(server, fake, args):
+    """Nachtest 2026-11-19: update_user(display_name="") auf dem eigenen Konto lief ohne Freigabe durch."""
+    mcp, _ = server
+    before = dict(fake.users[ALICE])
+    res = await call(mcp, "update_user", user_id=ALICE, **args)
+    assert res.structured_content["freigabe"] == "ausstehend", text(res)
+    assert fake.users[ALICE] == before
+
+
+async def test_update_user_returns_groups(server):
+    mcp, _ = server
+    res = await call(mcp, "update_user", user_id="bob", display_name="Bobby")
+    assert not res.is_error
+    assert res.structured_content["groups"] == []  # bob ist in keiner Gruppe
+    res = await call(mcp, "update_user", user_id="bob", first_name="B")
+    assert res.structured_content["displayName"] == "Bobby"
+
+
 async def test_protected_email_escalates(server, fake):
     mcp, _ = server
     res = await call(mcp, "update_user", user_id="alice", email="boese@example.test")

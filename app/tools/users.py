@@ -135,8 +135,9 @@ async def update_user(
     }.items():
         if val is not None:
             body[key] = val
-    updated = await r.api.put(f"/users/{q(uid)}", json=body)
-    return _summary(updated)
+    await r.api.put(f"/users/{q(uid)}", json=body)
+    # Die PUT-Antwort enthält keine Gruppen – vollständigen Stand neu lesen
+    return _summary(await r.api.get(f"/users/{q(uid)}"))
 
 
 @spec(A, read_only=False, stage=FREIGABE, target="user_id")
@@ -157,9 +158,9 @@ async def set_user_groups(
     r = rt()
     uid = await r.resolve_user_id(user_id)
     ids = await r.resolve_group_ids(groups)
-    updated = await r.api.put(f"/users/{q(uid)}/user-groups", json={"userGroupIds": ids})
+    await r.api.put(f"/users/{q(uid)}/user-groups", json={"userGroupIds": ids})
     r.invalidate_groups()
-    return _summary(updated) if isinstance(updated, dict) and "username" in updated else {"ok": True, "groups": groups}
+    return _summary(await r.api.get(f"/users/{q(uid)}"))
 
 
 @spec(A, read_only=False, stage=FREIGABE, target="user_id")

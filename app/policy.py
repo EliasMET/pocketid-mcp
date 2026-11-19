@@ -147,9 +147,8 @@ class Policy:
                 return "Admin-Rechte vergeben"
             if args.get("disabled") is True:
                 return "Benutzer sperren"
-            if any(args.get(k) is not None for k in ("username", "email", "email_verified")):
-                if await self._is_protected_user(args["user_id"], caller_sub):
-                    return "Name/E-Mail eines geschützten Kontos ändern"
+            if await self._is_protected_user(args["user_id"], caller_sub):
+                return "Änderung an einem geschützten Konto"
         if name == "create_user":
             if args.get("is_admin"):
                 return "Admin-Rechte vergeben"
