@@ -26,12 +26,17 @@ def web(cfg, fake, server):
     return client, cfg, pol
 
 
-def login(client, cfg, csrf="tok"):
+def login(client, cfg, csrf="tok", pol=None, auth_age=0):
     import time
 
-    data = {"user": {"sub": "u-alice", "name": "alice", "login_at": time.time()}, "csrf": csrf}
+    from app import runtime
+
+    store = (pol.r if pol else runtime.R).store
+    sid = store.create_session("u-alice", "alice", time.time() - auth_age, cfg.session_hours)
+    data = {"sid": sid, "csrf": csrf}
     raw = base64.b64encode(json.dumps(data).encode())
     client.cookies.set("pidmcp_session", TimestampSigner(cfg.session_key).sign(raw).decode())
+    return sid
 
 
 def test_pages_need_login(web):
@@ -82,3 +87,25 @@ def test_healthz(web):
     client, _, _ = web
     r = client.get("/healthz")
     assert r.json() == {"ok": True, "pocketid_api": "ok"}
+
+
+def test_approve_needs_fresh_passkey(web, fake):
+    client, cfg, pol = web
+    login(client, cfg, csrf="c", auth_age=3600)
+    approval_id = pol.r.store.create_approval("delete_client", {"client_id": "c-kite"}, "alice", "u-alice", 15)
+    assert "Mit Passkey bestätigen" in client.get(f"/freigaben/{approval_id}").text
+    r = client.post(f"/freigaben/{approval_id}", data={"csrf": "c", "action": "approve"})
+    assert r.status_code == 303 and r.headers["location"] == "/login?reauth=1"
+    assert "c-kite" in fake.clients
+    assert pol.r.store.get_approval(approval_id)["status"] == "ausstehend"
+
+
+def test_logout_kills_session(web):
+    client, cfg, pol = web
+    sid = login(client, cfg, csrf="c")
+    cookie = client.cookies.get("pidmcp_session")
+    assert client.get("/audit").status_code == 200
+    client.post("/logout", data={"csrf": "c"}, headers={"origin": ORIGIN})
+    assert pol.r.store.get_session(sid, 8) is None
+    client.cookies.set("pidmcp_session", cookie)  # altes Cookie wiederverwenden
+    assert client.get("/audit").status_code == 303

@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
+import re
 from dataclasses import dataclass
-from typing import Any, Sequence
+from typing import Any, Sequence, get_type_hints
+from urllib.parse import urlparse
 
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 from fastmcp.tools.base import ToolResult
 from mcp.types import TextContent, ToolAnnotations
+from pydantic import ConfigDict, ValidationError, create_model
 
-from .pocketid import PocketIDError
+from .pocketid import PocketIDError, q
 from .runtime import Runtime, rt
 from .store import redact
 from .tools import AUS, FREI, FREIGABE, RUECKFRAGE, STAGES, ToolSpec
@@ -25,6 +29,33 @@ class Forbidden(Exception):
     pass
 
 
+# IDs und Namen, die in API-Pfade gehen: keine Schrägstriche, ?, #, %, Leerzeichen, kein "." / ".."
+ID_RE = re.compile(r"^(?!\.+$)[A-Za-z0-9_.@-]{1,128}$")
+ID_KEYS = {"client_id", "user_id", "group_id", "secret_id", "passkey_id", "approval_id", "target_id"}
+ID_LIST_KEYS = {"client_ids", "users", "groups", "allowed_groups"}
+
+
+def build_args_model(fn: Any) -> Any:
+    """Strenges Pydantic-Modell aus der Signatur: keine Typumwandlung ("true" ist kein bool), keine Extra-Felder."""
+    hints = get_type_hints(fn, include_extras=True)
+    fields: dict[str, Any] = {}
+    for pname, param in inspect.signature(fn).parameters.items():
+        default = ... if param.default is inspect.Parameter.empty else param.default
+        fields[pname] = (hints[pname], default)
+    return create_model(f"{fn.__name__}_args", __config__=ConfigDict(strict=True, extra="forbid"), **fields)
+
+
+def _host_trusted(url: str, domains: list[str]) -> bool:
+    try:
+        u = urlparse(url)
+    except ValueError:
+        return False
+    host = (u.hostname or "").lower()
+    if u.scheme != "https" or u.username or u.password:
+        return False
+    return any(host == d or host.endswith("." + d) for d in domains)
+
+
 @dataclass(frozen=True)
 class Caller:
     sub: str
@@ -34,8 +65,8 @@ class Caller:
 
 def caller_from_claims(claims: dict, allowed_groups: list[str]) -> Caller:
     groups = claims.get("groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    if not isinstance(groups, list):
+        raise Forbidden("Kein Zugang: groups-Claim fehlt oder hat falsches Format")
     caller = Caller(
         sub=str(claims.get("sub") or ""),
         name=str(claims.get("preferred_username") or claims.get("email") or claims.get("sub") or "?"),
@@ -60,6 +91,39 @@ class Policy:
     def __init__(self, runtime: Runtime, specs: dict[str, ToolSpec]):
         self.r = runtime
         self.specs = specs
+        self.models = {name: build_args_model(spec.fn) for name, spec in specs.items()}
+
+    def validate(self, name: str, args: dict) -> dict:
+        """Argumente streng prüfen und mit Standardwerten zurückgeben – alle weiteren Prüfungen nutzen nur das."""
+        try:
+            data = self.models[name].model_validate(args).model_dump()
+        except ValidationError as exc:
+            first = exc.errors()[0]
+            loc = ".".join(str(x) for x in first.get("loc", ()))
+            raise Forbidden(f"Ungültige Argumente ({loc}: {first.get('msg')})") from None
+        for key in ID_KEYS:
+            val = data.get(key)
+            if val is not None and not ID_RE.match(val):
+                raise Forbidden(f"Ungültige ID in {key}")
+        for key in ID_LIST_KEYS:
+            for val in data.get(key) or []:
+                if not ID_RE.match(val):
+                    raise Forbidden(f"Ungültiger Eintrag in {key}")
+        return data
+
+    async def _is_protected_user(self, user: str, caller_sub: str) -> bool:
+        try:
+            uid = await self.r.resolve_user_id(user)
+        except ValueError:
+            return False
+        return uid in await self.r.protected_user_ids(caller_sub)
+
+    async def _is_protected_group(self, group: str) -> bool:
+        try:
+            gid = (await self.r.resolve_group_ids([group]))[0]
+        except ValueError:
+            return False
+        return gid in await self.r.protected_group_ids()
 
     def stage(self, name: str) -> str:
         spec = self.specs.get(name)
@@ -76,12 +140,16 @@ class Policy:
     # ----------------------------------------------------------------------
     # Immer Freigabe, egal welche Stufe eingestellt ist
     # ----------------------------------------------------------------------
-    async def escalation(self, name: str, args: dict) -> str | None:
+    async def escalation(self, name: str, args: dict, caller_sub: str) -> str | None:
+        trusted = self.r.cfg.trusted_callback_domains
         if name == "update_user":
             if args.get("is_admin") is True:
                 return "Admin-Rechte vergeben"
             if args.get("disabled") is True:
                 return "Benutzer sperren"
+            if any(args.get(k) is not None for k in ("username", "email", "email_verified")):
+                if await self._is_protected_user(args["user_id"], caller_sub):
+                    return "Name/E-Mail eines geschützten Kontos ändern"
         if name == "create_user":
             if args.get("is_admin"):
                 return "Admin-Rechte vergeben"
@@ -92,10 +160,37 @@ class Policy:
                     ids = set()
                 if ids & await self.r.protected_group_ids():
                     return "Benutzer in geschützte Gruppe aufnehmen"
+        if name == "create_client":
+            if args.get("is_public"):
+                return "öffentlicher Client"
+            if args.get("skip_consent"):
+                return "Client ohne Zustimmungsseite"
+            if not args.get("pkce"):
+                return "Client ohne PKCE"
+            urls = list(args.get("callback_urls") or []) + list(args.get("logout_callback_urls") or [])
+            if args.get("backchannel_logout_url"):
+                urls.append(args["backchannel_logout_url"])
+            if args.get("launch_url"):
+                urls.append(args["launch_url"])
+            bad = [u for u in urls if not _host_trusted(u, trusted)]
+            if bad:
+                return f"Adresse außerhalb von {', '.join(trusted)}: {bad[0]}"
         if name == "update_client":
-            for key in ("callback_urls", "logout_callback_urls", "backchannel_logout_url", "is_public"):
+            for key in ("callback_urls", "logout_callback_urls", "backchannel_logout_url", "is_public", "launch_url"):
                 if args.get(key) is not None:
                     return f"Sicherheitsrelevantes Feld ändern ({key})"
+            if args.get("skip_consent") is True:
+                return "Zustimmungsseite abschalten"
+            if args.get("pkce") is False:
+                return "PKCE abschalten"
+            if args.get("requires_reauthentication") is False:
+                return "erneute Anmeldung abschalten"
+        if name == "set_custom_claims":
+            target = args["target_id"]
+            if args["target"] == "group" and await self._is_protected_group(target):
+                return "Claims einer geschützten Gruppe ändern"
+            if args["target"] == "user" and await self._is_protected_user(target, caller_sub):
+                return "Claims eines geschützten Kontos ändern"
         return None
 
     # ----------------------------------------------------------------------
@@ -107,11 +202,31 @@ class Policy:
             return
         cfg = self.r.cfg
 
+        own = cfg.oidc_client_id
         cid = args.get("client_id")
-        if cid and cid == cfg.oidc_client_id and name != "create_client":
-            raise Forbidden("Der eigene Client des MCP ist geschützt")
-        if name == "create_client" and cid == cfg.oidc_client_id:
-            raise Forbidden("Diese Client-ID ist reserviert")
+        if name == "create_client":
+            if cid and cid.lower() == own.lower():
+                raise Forbidden("Diese Client-ID ist reserviert (eigener Client geschützt)")
+        elif cid:
+            if cid.lower() == own.lower():
+                raise Forbidden("Der eigene Client des MCP ist geschützt")
+            # Vergleich mit der ID, die Pocket ID tatsächlich auflöst
+            try:
+                found = await self.r.api.get(f"/oidc/clients/{q(cid)}")
+            except PocketIDError:
+                found = None
+            if isinstance(found, dict) and str(found.get("id", "")).lower() == own.lower():
+                raise Forbidden("Der eigene Client des MCP ist geschützt")
+        if name == "set_group_allowed_clients":
+            try:
+                gid = (await self.r.resolve_group_ids([args["group_id"]]))[0]
+                current = await self.r.api.get(f"/user-groups/{q(gid)}")
+                had_own = any(c.get("id") == own for c in current.get("allowedOidcClients") or [])
+            except (ValueError, PocketIDError):
+                had_own = None
+            wants_own = any(c.lower() == own.lower() for c in args.get("client_ids") or [])
+            if had_own is None or had_own != wants_own:
+                raise Forbidden("Zugang zum eigenen Client des MCP (geschützt) lässt sich hier nicht ändern")
 
         # Gruppen
         if "group_id" in args:
@@ -132,8 +247,6 @@ class Policy:
                     missing = await self.r.protected_user_ids(caller_sub) - wanted
                     if missing:
                         raise Forbidden("Geschützte Konten müssen Mitglied der geschützten Gruppe bleiben")
-                if name == "set_group_allowed_clients" and cfg.oidc_client_id not in (args.get("client_ids") or []):
-                    raise Forbidden("Die geschützte Gruppe muss beim eigenen Client erlaubt bleiben")
 
         # Benutzer
         if "user_id" in args and name != "create_user":
@@ -173,6 +286,7 @@ class Policy:
                 raise Forbidden("MCP ist pausiert")
             if self.stage(name) == AUS:
                 raise Forbidden("Werkzeug ist inzwischen ausgeschaltet")
+            args = self.validate(name, args)
             await self.check_protection(name, args, a["requested_sub"])
             tool = await mcp.get_tool(name)
             if tool is None:
@@ -269,13 +383,18 @@ class GuardMiddleware(Middleware):
         if spec is None or stage == AUS:
             self.p.audit(caller.name, name, args, stage, "abgelehnt", "ausgeschaltet")
             raise ToolError(f"Werkzeug {name} ist ausgeschaltet")
+        try:
+            args = self.p.validate(name, args)
+        except Forbidden as exc:
+            self.p.audit(caller.name, name, dict(context.message.arguments or {}), stage, "abgelehnt", str(exc))
+            raise ToolError(str(exc)) from None
         if self.p.paused() and not spec.read_only:
             self.p.audit(caller.name, name, args, stage, "abgelehnt", "pausiert")
             raise ToolError("Der MCP ist pausiert: ändernde Werkzeuge sind gesperrt (Web-Oberfläche → Status)")
 
         try:
             await self.p.check_protection(name, args, caller.sub)
-            reason = None if spec.read_only else await self.p.escalation(name, args)
+            reason = None if spec.read_only else await self.p.escalation(name, args, caller.sub)
         except Forbidden as exc:
             self.p.audit(caller.name, name, args, stage, "abgelehnt", str(exc))
             raise ToolError(str(exc)) from None

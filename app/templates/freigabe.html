@@ -19,9 +19,10 @@
 {% if a.status == 'ausstehend' %}
 <form method="post" class="card row">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <button class="primary" name="action" value="approve">Freigeben und ausführen</button>
+  <button class="primary" name="action" value="approve">{% if fresh %}Freigeben und ausführen{% else %}Mit Passkey bestätigen und freigeben{% endif %}</button>
   <button class="danger" name="action" value="deny">Ablehnen</button>
 </form>
+{% if not fresh %}<p class="muted">Freigeben verlangt eine frische Anmeldung mit Passkey (höchstens 5 Minuten alt). Danach kommst du hierher zurück und klickst noch einmal.</p>{% endif %}
 {% elif a.status == 'erledigt' %}
 <div class="card"><p class="ok">Ausgeführt. Claude holt das Ergebnis mit <code>freigabe_status</code> ab{% if a.fetched %} (bereits abgeholt){% endif %}.</p></div>
 {% endif %}

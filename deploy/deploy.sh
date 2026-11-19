@@ -1,19 +1,15 @@
 #!/usr/bin/env bash
-# pocketid-mcp – Auto-Deploy auf dem myserver (nach dem Muster von Blatt, ohne ntfy).
+# pocketid-mcp – Tausch auf dem myserver (/srv/pocketid-mcp/deploy.sh).
 #
-# Cron (app user) alle 2 Minuten:
-#   */2 * * * * /srv/pocketid-mcp/deploy.sh >/dev/null 2>>/srv/pocketid-mcp/deploy.err
+# Das Image wird auf dem Server gebaut (deploy/ship.sh vom laptop aus) und als
+# pocketid-mcp:candidate abgelegt. Dieses Skript tauscht es ein:
+#   1. laufender Container sichert seine SQLite nach data/backups/
+#   2. :deployed -> :previous, :candidate -> :deployed, compose up
+#   3. nicht in HEALTH_WAIT gesund -> zurück auf :previous
 #
-# Zieht ghcr.io/eliasmet/pocketid-mcp:latest. Ist das Image neu, wird der laufende
-# Stand zu :previous, der neue zu :deployed, und der Container wird getauscht.
-# Vorher sichert der laufende Container seine SQLite nach data/backups/.
-# Wird der neue Container nicht in HEALTH_WAIT gesund, geht es zurück auf
-# :previous und das Image wird gesperrt (.failed).
-#
-#   ./deploy.sh                wie Cron
-#   ./deploy.sh --retry        gesperrte Images wieder zulassen
-#   ./deploy.sh --rollback     sofort zurück auf :previous (aktuelles Image wird gesperrt)
-#   ./deploy.sh --image <ref>  dieses lokale Image ausrollen (zum Testen)
+#   ./deploy.sh              :candidate ausrollen
+#   ./deploy.sh --rollback   zurück auf :previous
+#   ./deploy.sh --first      erster Start (kein laufender Stand)
 # Log: deploy.log
 set -euo pipefail
 umask 077
@@ -21,37 +17,18 @@ umask 077
 DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 cd "$DIR"
 exec 9>"$DIR/.deploy.lock"
-flock -n 9 || exit 0
+flock -n 9 || { echo "läuft schon" >&2; exit 1; }
 
-REPO=ghcr.io/eliasmet/pocketid-mcp
-LATEST=$REPO:latest
+REPO=pocketid-mcp
+CANDIDATE=$REPO:candidate
 DEPLOYED=$REPO:deployed
 PREVIOUS=$REPO:previous
 CONTAINER=pocketid-mcp
 HEALTH_WAIT=90
 
-MODE=cron IMAGE=""
-case "${1:-}" in
---retry) rm -f .failed; echo "gesperrte Images zurückgesetzt" ;;
---rollback) MODE=rollback ;;
---image) IMAGE="${2:?--image braucht ein Image}" MODE=image ;;
-"") ;;
-*) echo "unbekannte Option $1" >&2; exit 2 ;;
-esac
-
-log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$DIR/deploy.log"; }
-if [[ -f deploy.log && $(stat -c %s deploy.log) -gt 5000000 ]]; then
-	mv -f deploy.log deploy.log.1
-fi
-
+log() { printf '%s %s\n' "$(date '+%F %T')" "$*" | tee -a "$DIR/deploy.log"; }
 image_id() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null || true; }
-describe() {
-	docker image inspect -f '{{printf "%.7s" (index .Config.Labels "org.opencontainers.image.revision")}}' "$1" 2>/dev/null || echo "?"
-}
-ensure_up() {
-	local out
-	out=$(docker compose up -d 2>&1) || log "compose up fehlgeschlagen: $out"
-}
+describe() { docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$1" 2>/dev/null | cut -c1-7 || echo "?"; }
 wait_healthy() {
 	local t=0 health status restarts
 	while ((t < HEALTH_WAIT)); do
@@ -65,9 +42,9 @@ wait_healthy() {
 }
 switch_to() {
 	docker tag "$1" "$DEPLOYED"
-	docker compose up -d >>"$DIR/deploy.log" 2>&1 || true
+	docker compose up -d >>"$DIR/deploy.log" 2>&1
 }
-backup_before_switch() {
+backup() {
 	[[ $(docker inspect -f '{{.State.Status}}' "$CONTAINER" 2>/dev/null) == running ]] || return 0
 	[[ -f data/pocketid-mcp.sqlite3 ]] || return 0
 	docker exec "$CONTAINER" python -c '
@@ -78,66 +55,45 @@ src = sqlite3.connect("/data/pocketid-mcp.sqlite3"); out = sqlite3.connect(dst)
 src.backup(out); out.close(); src.close(); dst.chmod(0o600)
 for old in sorted(d.glob("pocketid-mcp-*.sqlite3"))[:-10]: old.unlink()
 print("Sicherung", dst.name)
-' >>"$DIR/deploy.log" 2>&1
+' | tee -a "$DIR/deploy.log"
 }
 
-cur=$(image_id "$DEPLOYED")
-if [[ -z $cur ]]; then
-	log "kein $DEPLOYED vorhanden – einmal manuell: docker pull $LATEST && docker tag $LATEST $DEPLOYED"
-	exit 1
-fi
-
-if [[ $MODE == rollback ]]; then
-	prev=$(image_id "$PREVIOUS")
-	[[ -n $prev && $prev != "$cur" ]] || { echo "kein anderes :previous vorhanden" >&2; exit 1; }
-	echo "$cur" >>.failed
-	log "manueller Rollback $(describe "$DEPLOYED") -> $(describe "$PREVIOUS")"
+case "${1:-}" in
+--rollback)
+	[[ -n $(image_id "$PREVIOUS") ]] || { echo "kein :previous" >&2; exit 1; }
+	log "Rollback $(describe "$DEPLOYED") -> $(describe "$PREVIOUS")"
 	switch_to "$PREVIOUS"
-	wait_healthy && log "läuft wieder: $(describe "$DEPLOYED")" || log "auch :previous wird nicht gesund!"
+	wait_healthy && log "läuft wieder: $(describe "$DEPLOYED")" || { log "auch :previous wird nicht gesund!"; exit 1; }
 	exit 0
-fi
-
-if [[ $MODE == image ]]; then
-	target=$IMAGE
-else
-	if ! docker pull -q "$LATEST" >/dev/null 2>"$DIR/.pull.err"; then
-		[[ -f .pull-failed ]] || { log "pull fehlgeschlagen: $(tail -1 "$DIR/.pull.err")"; touch .pull-failed; }
-		ensure_up
-		exit 0
-	fi
-	[[ -f .pull-failed ]] && { log "pull geht wieder"; rm -f .pull-failed; }
-	target=$LATEST
-fi
-new=$(image_id "$target")
-[[ -n $new ]] || { log "Image $target nicht gefunden"; exit 1; }
-
-if [[ $new == "$cur" ]]; then
-	ensure_up
+	;;
+--first)
+	[[ -n $(image_id "$CANDIDATE") ]] || { echo "kein :candidate" >&2; exit 1; }
+	log "erster Start $(describe "$CANDIDATE")"
+	switch_to "$CANDIDATE"
+	wait_healthy && log "läuft: $(describe "$DEPLOYED")" || { log "nicht gesund"; docker logs --tail 40 "$CONTAINER"; exit 1; }
 	exit 0
-fi
-if [[ $MODE != image ]] && grep -qx "$new" .failed 2>/dev/null; then
-	ensure_up
-	exit 0
-fi
+	;;
+"") ;;
+*) echo "unbekannte Option $1" >&2; exit 2 ;;
+esac
 
-from=$(describe "$DEPLOYED") to=$(describe "$target")
-if ! backup_before_switch; then
-	log "Sicherung vor dem Update fehlgeschlagen – $to wird nicht ausgerollt"
-	ensure_up
-	exit 1
-fi
+new=$(image_id "$CANDIDATE") cur=$(image_id "$DEPLOYED")
+[[ -n $new ]] || { echo "kein :candidate – erst ship.sh" >&2; exit 1; }
+[[ -n $cur ]] || { echo "kein :deployed – erst --first" >&2; exit 1; }
+[[ $new != "$cur" ]] || { log "Kandidat ist schon ausgerollt"; exit 0; }
+
+backup || { log "Sicherung fehlgeschlagen – kein Tausch"; exit 1; }
+from=$(describe "$DEPLOYED") to=$(describe "$CANDIDATE")
 log "tausche $from -> $to"
 docker tag "$DEPLOYED" "$PREVIOUS"
-switch_to "$target"
+switch_to "$CANDIDATE"
 if wait_healthy; then
 	log "läuft: $to"
-	docker images "$REPO" --filter dangling=true -q | xargs -r docker rmi >/dev/null 2>&1 || true
+	docker image prune -f >/dev/null 2>&1 || true
 	exit 0
 fi
-
 log "$to wird nicht gesund – Rücksprung auf $from"
 docker logs --tail 30 "$CONTAINER" >>"$DIR/deploy.log" 2>&1 || true
-echo "$new" >>.failed
 switch_to "$PREVIOUS"
 wait_healthy && log "läuft wieder: $from" || log "auch $from wird nicht gesund!"
 exit 1

@@ -1,7 +1,7 @@
 # pocketid-mcp auf dem myserver (/srv/pocketid-mcp/compose.yaml)
 #
-# Image kommt nie direkt aus der Registry: deploy.sh zieht :latest und taggt es
-# lokal als :deployed. Darum pull_policy: never.
+# Image wird auf dem Server gebaut (deploy/ship.sh) und von deploy.sh als
+# :deployed getaggt. Darum pull_policy: never.
 # Kein veröffentlichter Port: Traefik extern erreicht den Container über
 # proxy_backend als http://pocketid-mcp:8000.
 
@@ -9,7 +9,7 @@ name: pocketid-mcp
 
 services:
   pocketid-mcp:
-    image: ghcr.io/eliasmet/pocketid-mcp:deployed
+    image: pocketid-mcp:deployed
     pull_policy: never
     container_name: pocketid-mcp
     restart: unless-stopped

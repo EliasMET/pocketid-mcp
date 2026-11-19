@@ -39,6 +39,7 @@ class Config:
     approval_minutes: int = 15
     session_hours: int = 8
     extra_redirect_uris: list[str] = field(default_factory=list)
+    trusted_callback_domains: list[str] = field(default_factory=lambda: ["example.com", "example.org"])
 
     @property
     def jwt_signing_key(self) -> str:
@@ -74,4 +75,5 @@ class Config:
             approval_minutes=int(os.environ.get("PIDMCP_APPROVAL_MINUTES", "15")),
             session_hours=int(os.environ.get("PIDMCP_SESSION_HOURS", "8")),
             extra_redirect_uris=_list("PIDMCP_EXTRA_REDIRECT_URIS", ""),
+            trusted_callback_domains=_list("PIDMCP_TRUSTED_CALLBACK_DOMAINS", "example.com,example.org"),
         )

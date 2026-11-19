@@ -3,10 +3,19 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
 USER_AGENT = "pocketid-mcp/1.0"
+
+
+def q(segment: str) -> str:
+    """Ein Pfadsegment sicher einsetzen (kein /, ?, #, .. möglich)."""
+    seg = quote(str(segment), safe="")
+    if seg in ("", ".", ".."):
+        raise ValueError("ungültige ID")
+    return seg
 
 
 class PocketIDError(Exception):

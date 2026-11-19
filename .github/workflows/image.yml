@@ -1,8 +1,8 @@
 name: image
 
+# Nur von Hand: Actions in privaten Repos sind gerade gesperrt (Abrechnung).
+# Ausgerollt wird per deploy/ship.sh (Build auf dem myserver).
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
