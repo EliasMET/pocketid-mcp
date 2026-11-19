@@ -61,6 +61,10 @@ def build_mcp(cfg: Config, auth: object | None = None, transport=None) -> tuple[
             allowed_client_redirect_uris=redirect_patterns(cfg),
             jwt_signing_key=cfg.jwt_signing_key,
             require_authorization_consent=True,
+            # Pocket ID prüft "resource" (RFC 8707) gegen eingetragene APIs und lehnt unbekannte ab
+            # ("The 'resource' or 'scope' parameter is invalid"). Der MCP stellt seine eigenen Tokens aus
+            # und prüft das ID-Token (aud = eigene Client-ID) – der Parameter wird oben nicht gebraucht.
+            forward_resource=False,
         )
 
     specs = load_all()
