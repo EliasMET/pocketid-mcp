@@ -109,3 +109,19 @@ def test_logout_kills_session(web):
     assert pol.r.store.get_session(sid, 8) is None
     client.cookies.set("pidmcp_session", cookie)  # altes Cookie wiederverwenden
     assert client.get("/audit").status_code == 303
+
+
+def test_redirect_patterns(cfg):
+    from fastmcp.server.auth.redirect_validation import validate_redirect_uri
+
+    from app.main import redirect_patterns
+
+    chatgpt = "https://chatgpt.com/connector_platform_oauth_redirect"
+    pats = redirect_patterns(cfg)
+    assert validate_redirect_uri("https://claude.ai/api/mcp/auth_callback", pats)
+    assert not validate_redirect_uri(chatgpt, pats)
+    object.__setattr__(cfg, "allow_any_redirect", True)
+    pats = redirect_patterns(cfg)
+    assert pats is None
+    assert validate_redirect_uri(chatgpt, pats)
+    assert not validate_redirect_uri("javascript://x", pats)

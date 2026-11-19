@@ -34,6 +34,16 @@ Regeln:
 - Der eigene Client dieses MCP, geschützte Gruppen und das eigene Konto sind gesperrt."""
 
 
+def redirect_patterns(cfg: Config) -> list[str] | None:
+    """Erlaubte Redirects für MCP-Clients. None = jeder Client (ChatGPT, Cursor, …); nur unsichere Schemata gesperrt."""
+    if cfg.allow_any_redirect:
+        logging.getLogger("pocketid_mcp").warning(
+            "PIDMCP_ALLOW_ANY_REDIRECT aktiv: jeder MCP-Client darf sich registrieren (Schutz: Zustimmung, Passkey, Gruppe)"
+        )
+        return None
+    return CLAUDE_REDIRECTS + cfg.extra_redirect_uris
+
+
 def build_mcp(cfg: Config, auth: object | None = None, transport=None) -> tuple[FastMCP, Policy]:
     store = Store(cfg.data_dir / "pocketid-mcp.sqlite3")
     api = PocketID(cfg.api_url, cfg.api_key, transport=transport)
@@ -48,7 +58,7 @@ def build_mcp(cfg: Config, auth: object | None = None, transport=None) -> tuple[
             redirect_path="/auth/callback",
             verify_id_token=True,
             required_scopes=["openid", "profile", "email", "groups"],
-            allowed_client_redirect_uris=CLAUDE_REDIRECTS + cfg.extra_redirect_uris,
+            allowed_client_redirect_uris=redirect_patterns(cfg),
             jwt_signing_key=cfg.jwt_signing_key,
             require_authorization_consent=True,
         )
