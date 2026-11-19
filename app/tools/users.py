@@ -6,6 +6,7 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
+from ..pocketid import q
 from ..runtime import rt
 from . import FREI, FREIGABE, RUECKFRAGE, spec
 
@@ -53,7 +54,7 @@ async def get_user(user_id: Annotated[str, Field(description="Benutzer-ID oder B
     """Zeigt einen Benutzer mit allen Feldern, Gruppen und eigenen Claims."""
     r = rt()
     uid = await r.resolve_user_id(user_id)
-    return await r.api.get(f"/users/{uid}")
+    return await r.api.get(f"/users/{q(uid)}")
 
 
 @spec(A, read_only=True, stage=FREI)
@@ -61,7 +62,7 @@ async def list_user_passkeys(user_id: Annotated[str, Field(description="Benutzer
     """Listet die Passkeys eines Benutzers (Name, Anlagedatum, Backup-Status)."""
     r = rt()
     uid = await r.resolve_user_id(user_id)
-    creds = await r.api.get(f"/users/{uid}/webauthn-credentials")
+    creds = await r.api.get(f"/users/{q(uid)}/webauthn-credentials")
     return {
         "user_id": uid,
         "passkeys": [
@@ -119,7 +120,7 @@ async def update_user(
     Admin-Rechte brauchen immer eine Freigabe."""
     r = rt()
     uid = await r.resolve_user_id(user_id)
-    current = await r.api.get(f"/users/{uid}")
+    current = await r.api.get(f"/users/{q(uid)}")
     body = _update_body(current)
     for key, val in {
         "username": username,
@@ -134,7 +135,7 @@ async def update_user(
     }.items():
         if val is not None:
             body[key] = val
-    updated = await r.api.put(f"/users/{uid}", json=body)
+    updated = await r.api.put(f"/users/{q(uid)}", json=body)
     return _summary(updated)
 
 
@@ -143,7 +144,7 @@ async def delete_user(user_id: Annotated[str, Field(description="Benutzer-ID ode
     """Löscht einen Benutzer endgültig samt Passkeys."""
     r = rt()
     uid = await r.resolve_user_id(user_id)
-    await r.api.delete(f"/users/{uid}")
+    await r.api.delete(f"/users/{q(uid)}")
     return {"ok": True, "deleted": uid}
 
 
@@ -156,7 +157,7 @@ async def set_user_groups(
     r = rt()
     uid = await r.resolve_user_id(user_id)
     ids = await r.resolve_group_ids(groups)
-    updated = await r.api.put(f"/users/{uid}/user-groups", json={"userGroupIds": ids})
+    updated = await r.api.put(f"/users/{q(uid)}/user-groups", json={"userGroupIds": ids})
     r.invalidate_groups()
     return _summary(updated) if isinstance(updated, dict) and "username" in updated else {"ok": True, "groups": groups}
 
@@ -169,7 +170,7 @@ async def create_one_time_login(
     """Erzeugt einen Einmal-Login-Link (z. B. damit ein neuer Benutzer seinen ersten Passkey anlegt)."""
     r = rt()
     uid = await r.resolve_user_id(user_id)
-    res = await r.api.post(f"/users/{uid}/one-time-access-token", json={"ttl": f"{minutes}m"})
+    res = await r.api.post(f"/users/{q(uid)}/one-time-access-token", json={"ttl": f"{minutes}m"})
     token = res["token"]
     return {
         "user_id": uid,
@@ -187,5 +188,5 @@ async def delete_user_passkey(
     """Entfernt einen Passkey eines Benutzers."""
     r = rt()
     uid = await r.resolve_user_id(user_id)
-    await r.api.delete(f"/users/{uid}/webauthn-credentials/{passkey_id}")
+    await r.api.delete(f"/users/{q(uid)}/webauthn-credentials/{q(passkey_id)}")
     return {"ok": True, "user_id": uid, "deleted_passkey": passkey_id}

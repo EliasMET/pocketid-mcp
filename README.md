@@ -33,7 +33,17 @@ Standard: Lesen frei; Anlegen/Ändern Rückfrage; Löschen, Secrets, Gruppen-/Re
 Passkeys entfernen Freigabe. Pro Werkzeug in der Oberfläche änderbar.
 
 **Immer Freigabe** (unabhängig von der Stufe): Admin-Rechte vergeben, Benutzer sperren, Benutzer in geschützte
-Gruppe aufnehmen, Callback-/Logout-URLs oder „öffentlich“ eines Clients ändern.
+Gruppe aufnehmen, Name/E-Mail oder Claims geschützter Konten/Gruppen ändern; Clients anlegen, die öffentlich sind,
+die Zustimmungsseite überspringen, kein PKCE nutzen oder Adressen außerhalb von `PIDMCP_TRUSTED_CALLBACK_DOMAINS`
+haben; bei bestehenden Clients Callback-/Logout-/Launch-URLs, „öffentlich“, Zustimmung, PKCE oder erneute
+Anmeldung lockern.
+
+**Freigeben** verlangt eine frische Passkey-Anmeldung (höchstens 5 Minuten alt, `prompt=login`) – so kann
+eine Claude-Sitzung mit Browserzugriff nicht selbst freigeben. Web-Sitzungen liegen serverseitig, Abmelden wirkt
+sofort.
+
+**Eingaben** werden vor allen Prüfungen streng validiert (keine Typumwandlung, keine Extra-Felder); IDs dürfen nur
+`A-Z a-z 0-9 _ . @ -` enthalten und werden zusätzlich URL-kodiert in API-Pfade eingesetzt.
 
 **Nie erlaubt** (Schutzliste): eigener Client des MCP, geschützte Gruppen (`akadmins`) löschen/umbenennen/leeren,
 eigenes und geschützte Konten löschen, sperren, herabstufen, Passkeys entfernen, Einmal-Links erzeugen.
@@ -69,8 +79,9 @@ Abhängigkeiten ändern: `requirements.in` anpassen, dann
 
 - Ordner `/DATA/AppData/pocketid-mcp`: `compose.yaml` und `deploy.sh` aus `deploy/`, `.env` nach
   `deploy/env.example` (600), `data/` (1000:1000, 700).
-- Jeder Push auf `main` baut `ghcr.io/eliasmet/pocketid-mcp:latest`; `deploy.sh` (Cron, 2 min) rollt aus,
-  sichert vorher die SQLite und springt bei ungesundem Container zurück.
+- Ausrollen vom MacBook: `deploy/ship.sh` – Tests, `git archive HEAD` per SSH auf den mt-server,
+  dort `docker build` als `pocketid-mcp:candidate`, dann `deploy.sh`: SQLite sichern, tauschen, bei
+  ungesundem Container zurück auf `:previous`. Kein Auto-Deploy (GitHub Actions nur von Hand).
 - Claude verbinden: Connector mit `https://pocketid-mcp.trophyhub.me/mcp` anlegen bzw.
   `claude mcp add --transport http pocketid https://pocketid-mcp.trophyhub.me/mcp`.
 - Verbindung trennen: Pocket ID → „Meine Apps“ → Pocket-ID-MCP widerrufen, oder `PIDMCP_SECRET` ändern.

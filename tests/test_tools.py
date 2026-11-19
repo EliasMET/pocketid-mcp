@@ -45,7 +45,7 @@ async def test_read_is_free(server):
 
 async def test_create_client_returns_secret_and_restricts(server, fake):
     mcp, pol = server
-    res = await call(mcp, "create_client", name="Test", callback_urls=["https://t.test/cb"])
+    res = await call(mcp, "create_client", name="Test", callback_urls=["https://test.trophyhub.me/cb"])
     assert not res.is_error, text(res)
     data = res.structured_content
     assert data["client_secret"] == "SUPERSECRETVALUE"

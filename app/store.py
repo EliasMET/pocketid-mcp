@@ -42,6 +42,13 @@ CREATE TABLE IF NOT EXISTS audit (
     outcome TEXT NOT NULL,
     detail TEXT
 );
+CREATE TABLE IF NOT EXISTS sessions (
+    sid TEXT PRIMARY KEY,
+    sub TEXT NOT NULL,
+    name TEXT NOT NULL,
+    login_at REAL NOT NULL,
+    auth_time REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -89,6 +96,24 @@ class Store:
             "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             (key, value),
         )
+
+    # --- Web-Sitzungen (serverseitig, damit Abmelden sofort wirkt) -----
+    def create_session(self, sub: str, name: str, auth_time: float, max_hours: int) -> str:
+        sid = secrets.token_urlsafe(24)
+        now = time.time()
+        self._q("DELETE FROM sessions WHERE login_at < ?", (now - max_hours * 3600,))
+        self._q(
+            "INSERT INTO sessions(sid,sub,name,login_at,auth_time) VALUES(?,?,?,?,?)",
+            (sid, sub, name, now, auth_time),
+        )
+        return sid
+
+    def get_session(self, sid: str, max_hours: int) -> dict | None:
+        rows = self._q("SELECT * FROM sessions WHERE sid=? AND login_at > ?", (sid, time.time() - max_hours * 3600))
+        return dict(rows[0]) if rows else None
+
+    def delete_session(self, sid: str) -> None:
+        self._q("DELETE FROM sessions WHERE sid=?", (sid,))
 
     # --- Stufen ---------------------------------------------------------
     def stage_overrides(self) -> dict[str, str]:

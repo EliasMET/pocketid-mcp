@@ -7,6 +7,7 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
+from ..pocketid import q
 from ..runtime import rt
 from . import FREI, FREIGABE, RUECKFRAGE, spec
 
@@ -64,7 +65,7 @@ async def list_clients(
 @spec(A, read_only=True, stage=FREI)
 async def get_client(client_id: str) -> dict:
     """Zeigt einen OIDC-Client mit allen Einstellungen, erlaubten Gruppen und Secret-Liste (ohne Secret-Werte)."""
-    return await rt().api.get(f"/oidc/clients/{client_id}")
+    return await rt().api.get(f"/oidc/clients/{q(client_id)}")
 
 
 @spec(A, read_only=False, stage=RUECKFRAGE)
@@ -109,7 +110,7 @@ async def create_client(
         body["id"] = client_id
     created = await r.api.post("/oidc/clients", json=body)
     cid = created["id"]
-    await r.api.put(f"/oidc/clients/{cid}/allowed-user-groups", json={"userGroupIds": group_ids})
+    await r.api.put(f"/oidc/clients/{q(cid)}/allowed-user-groups", json={"userGroupIds": group_ids})
     secret = (created.get("createdSecret") or {}).get("secret")
     return {
         "client_id": cid,
@@ -141,7 +142,7 @@ async def update_client(
     """Ändert Einstellungen eines OIDC-Clients. Nur angegebene Felder werden geändert, alles andere bleibt.
     Änderungen an Callback-URLs oder 'öffentlich' brauchen immer eine Freigabe."""
     api = rt().api
-    current = await api.get(f"/oidc/clients/{client_id}")
+    current = await api.get(f"/oidc/clients/{q(client_id)}")
     body = _update_body(current)
     for key, val in {
         "name": name,
@@ -159,7 +160,7 @@ async def update_client(
     }.items():
         if val is not None:
             body[key] = val
-    updated = await api.put(f"/oidc/clients/{client_id}", json=body)
+    updated = await api.put(f"/oidc/clients/{q(client_id)}", json=body)
     return _summary(updated)
 
 
@@ -179,7 +180,7 @@ async def set_client_logo(
         data, fname, ctype = base64.b64decode(png_base64 or ""), "logo.png", "image/png"
     await rt().api.request(
         "POST",
-        f"/oidc/clients/{client_id}/logo",
+        f"/oidc/clients/{q(client_id)}/logo",
         params={"light": "false" if dark else "true"},
         files={"file": (fname, data, ctype)},
     )
@@ -189,7 +190,7 @@ async def set_client_logo(
 @spec(A, read_only=False, stage=FREIGABE, target="client_id")
 async def delete_client(client_id: str) -> dict:
     """Löscht einen OIDC-Client endgültig. Alle Apps, die ihn nutzen, können sich danach nicht mehr anmelden."""
-    await rt().api.delete(f"/oidc/clients/{client_id}")
+    await rt().api.delete(f"/oidc/clients/{q(client_id)}")
     return {"ok": True, "deleted": client_id}
 
 
@@ -203,7 +204,7 @@ async def create_client_secret(
     body: dict[str, Any] = {}
     if expires_at:
         body["expiresAt"] = expires_at
-    created = await rt().api.post(f"/oidc/clients/{client_id}/secrets", json=body)
+    created = await rt().api.post(f"/oidc/clients/{q(client_id)}/secrets", json=body)
     return {
         "client_id": client_id,
         "secret_id": created.get("id"),
@@ -215,7 +216,7 @@ async def create_client_secret(
 @spec(A, read_only=False, stage=FREIGABE, target="client_id")
 async def delete_client_secret(client_id: str, secret_id: str) -> dict:
     """Entfernt ein Client-Secret (IDs stehen in get_client unter credentials.secrets)."""
-    await rt().api.delete(f"/oidc/clients/{client_id}/secrets/{secret_id}")
+    await rt().api.delete(f"/oidc/clients/{q(client_id)}/secrets/{q(secret_id)}")
     return {"ok": True, "client_id": client_id, "deleted_secret": secret_id}
 
 
@@ -230,12 +231,12 @@ async def set_client_allowed_groups(
     """Legt fest, welche Gruppen sich bei einem Client anmelden dürfen (ersetzt die bisherige Liste)."""
     r = rt()
     group_ids = await r.resolve_group_ids(groups)
-    current = await r.api.get(f"/oidc/clients/{client_id}")
+    current = await r.api.get(f"/oidc/clients/{q(client_id)}")
     restricted = bool(group_ids)
     if bool(current.get("isGroupRestricted")) != restricted:
         body = _update_body(current)
         body["isGroupRestricted"] = restricted
-        await r.api.put(f"/oidc/clients/{client_id}", json=body)
+        await r.api.put(f"/oidc/clients/{q(client_id)}", json=body)
     if restricted:
-        await r.api.put(f"/oidc/clients/{client_id}/allowed-user-groups", json={"userGroupIds": group_ids})
+        await r.api.put(f"/oidc/clients/{q(client_id)}/allowed-user-groups", json={"userGroupIds": group_ids})
     return {"ok": True, "client_id": client_id, "allowed_groups": groups, "unbeschraenkt": not restricted}

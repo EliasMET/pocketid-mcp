@@ -30,23 +30,18 @@ class Runtime:
         self._groups_cache = (0.0, [])
 
     async def resolve_group_ids(self, names_or_ids: list[str]) -> list[str]:
-        """Nimmt Gruppennamen, Anzeigenamen oder IDs und liefert IDs."""
-        groups = await self.groups()
+        """Nimmt technische Gruppennamen oder IDs (keine Anzeigenamen) und liefert IDs."""
         out: list[str] = []
         for item in names_or_ids:
-            match = next(
-                (g for g in groups if item in (g["id"], g["name"], g.get("friendlyName"))),
-                None,
-            )
-            if match is None:
-                groups = await self.groups(fresh=True)
-                match = next(
-                    (g for g in groups if item in (g["id"], g["name"], g.get("friendlyName"))),
-                    None,
-                )
-            if match is None:
-                raise ValueError(f"Gruppe '{item}' gibt es nicht")
-            out.append(match["id"])
+            for fresh in (False, True):
+                matches = [g for g in await self.groups(fresh=fresh) if item in (g["id"], g["name"])]
+                if matches:
+                    break
+            if not matches:
+                raise ValueError(f"Gruppe '{item}' gibt es nicht (technischen Namen oder ID angeben)")
+            if len({g["id"] for g in matches}) > 1:
+                raise ValueError(f"Gruppe '{item}' ist nicht eindeutig – ID angeben")
+            out.append(matches[0]["id"])
         return out
 
     async def protected_group_ids(self) -> set[str]:
@@ -54,6 +49,16 @@ class Runtime:
         return {g["id"] for g in groups if g["name"] in self.cfg.protected_groups}
 
     async def resolve_user_id(self, name_or_id: str) -> str:
+        """Nimmt Benutzer-ID oder exakten Benutzernamen und liefert die ID."""
+        from .pocketid import PocketIDError, q
+
+        try:
+            user = await self.api.get(f"/users/{q(name_or_id)}")
+            if isinstance(user, dict) and user.get("id") == name_or_id:
+                return user["id"]
+        except PocketIDError as exc:
+            if exc.status not in (400, 404):
+                raise
         users = await self.api.list_all("/users", search=name_or_id)
         for u in users:
             if name_or_id in (u["id"], u["username"]):
@@ -61,12 +66,17 @@ class Runtime:
         raise ValueError(f"Benutzer '{name_or_id}' gibt es nicht")
 
     async def protected_user_ids(self, caller_sub: str) -> set[str]:
+        """Eigenes Konto plus PIDMCP_PROTECTED_USERS (IDs oder Namen). Nicht auflösbar = Fehler (fail closed)."""
         ids = {caller_sub} if caller_sub else set()
         for name in self.cfg.protected_users:
             try:
                 ids.add(await self.resolve_user_id(name))
             except ValueError:
-                pass
+                from .policy import Forbidden
+
+                raise Forbidden(
+                    f"Geschütztes Konto '{name}' nicht auffindbar – PIDMCP_PROTECTED_USERS prüfen (am besten IDs)"
+                ) from None
         return ids
 
 

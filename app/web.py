@@ -23,6 +23,8 @@ TEMPLATES = Environment(
     autoescape=select_autoescape(["html"]),
 )
 
+REAUTH_SECONDS = 300  # Freigeben nur mit frischer Passkey-Anmeldung
+
 CSP = (
     "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
     "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
@@ -54,7 +56,7 @@ def register_web(mcp: Any, policy: Policy) -> None:
 
     # ------------------------------------------------------------------ helpers
     def render(request: Request, name: str, **ctx: Any) -> HTMLResponse:
-        user = request.session.get("user")
+        user = current_user(request)
         html = TEMPLATES.get_template(name).render(
             user=user,
             csrf=request.session.get("csrf", ""),
@@ -72,13 +74,14 @@ def register_web(mcp: Any, policy: Policy) -> None:
         return resp
 
     def current_user(request: Request) -> dict | None:
-        user = request.session.get("user")
-        if not user:
+        sid = request.session.get("sid")
+        if not sid:
             return None
-        if time.time() - user.get("login_at", 0) > cfg.session_hours * 3600:
+        sess = r.store.get_session(sid, cfg.session_hours)
+        if sess is None:
             request.session.clear()
             return None
-        return user
+        return sess
 
     def need_login(request: Request) -> Response | None:
         if current_user(request) is None:
@@ -99,7 +102,8 @@ def register_web(mcp: Any, policy: Policy) -> None:
     # ------------------------------------------------------------------ login
     @mcp.custom_route("/login", methods=["GET"])
     async def login(request: Request) -> Response:
-        return await oauth.pocketid.authorize_redirect(request, f"{cfg.public_url}/ui/callback")
+        extra = {"prompt": "login"} if request.query_params.get("reauth") == "1" else {}
+        return await oauth.pocketid.authorize_redirect(request, f"{cfg.public_url}/ui/callback", **extra)
 
     @mcp.custom_route("/ui/callback", methods=["GET"])
     async def ui_callback(request: Request) -> Response:
@@ -113,8 +117,12 @@ def register_web(mcp: Any, policy: Policy) -> None:
         except Forbidden as exc:
             return secure(HTMLResponse(str(exc), status_code=403))
         nxt = request.session.get("next") or "/"
+        old_sid = request.session.get("sid")
+        if old_sid:
+            r.store.delete_session(old_sid)
+        auth_time = float(claims.get("auth_time") or 0)
         request.session.clear()
-        request.session["user"] = {"sub": caller.sub, "name": caller.name, "login_at": time.time()}
+        request.session["sid"] = r.store.create_session(caller.sub, caller.name, auth_time, cfg.session_hours)
         request.session["csrf"] = secrets.token_urlsafe(24)
         if not nxt.startswith("/") or nxt.startswith("//"):
             nxt = "/"
@@ -125,7 +133,9 @@ def register_web(mcp: Any, policy: Policy) -> None:
         try:
             await check_post(request)
         except Forbidden:
-            pass
+            return secure(RedirectResponse("/", status_code=303))
+        if request.session.get("sid"):
+            r.store.delete_session(request.session["sid"])
         request.session.clear()
         return secure(RedirectResponse("/", status_code=303))
 
@@ -163,6 +173,7 @@ def register_web(mcp: Any, policy: Policy) -> None:
             target_error=target_error,
             spec=policy.specs.get(a["tool"]),
             now=time.time(),
+            fresh=time.time() - float((current_user(request) or {}).get("auth_time") or 0) <= REAUTH_SECONDS,
         )
 
     @mcp.custom_route("/freigaben/{approval_id}", methods=["POST"])
@@ -176,6 +187,9 @@ def register_web(mcp: Any, policy: Policy) -> None:
             return render(request, "meldung.html", titel="Abgelehnt", text=str(exc))
         user = current_user(request) or {}
         if form.get("action") == "approve":
+            if time.time() - float(user.get("auth_time") or 0) > REAUTH_SECONDS:
+                request.session["next"] = f"/freigaben/{approval_id}"
+                return RedirectResponse("/login?reauth=1", status_code=303)
             try:
                 res = await policy.execute_approval(mcp, approval_id, user.get("name", "?"))
             except Forbidden as exc:

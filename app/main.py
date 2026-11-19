@@ -61,6 +61,7 @@ def build_mcp(cfg: Config, auth: object | None = None, transport=None) -> tuple[
         auth=auth,  # type: ignore[arg-type]
         middleware=[GuardMiddleware(policy)],
         mask_error_details=True,
+        strict_input_validation=True,
     )
     for spec in specs.values():
         mcp.tool(spec.fn, name=spec.name)
