@@ -40,6 +40,7 @@ class Config:
     session_hours: int = 8
     extra_redirect_uris: list[str] = field(default_factory=list)
     trusted_callback_domains: list[str] = field(default_factory=lambda: ["trophyhub.me", "serverseeker.xyz"])
+    allow_any_redirect: bool = False
 
     @property
     def jwt_signing_key(self) -> str:
@@ -76,4 +77,5 @@ class Config:
             session_hours=int(os.environ.get("PIDMCP_SESSION_HOURS", "8")),
             extra_redirect_uris=_list("PIDMCP_EXTRA_REDIRECT_URIS", ""),
             trusted_callback_domains=_list("PIDMCP_TRUSTED_CALLBACK_DOMAINS", "trophyhub.me,serverseeker.xyz"),
+            allow_any_redirect=os.environ.get("PIDMCP_ALLOW_ANY_REDIRECT", "0").strip() in ("1", "true", "ja"),
         )

@@ -18,7 +18,9 @@ Aktionen brauchen eine Freigabe auf einer kleinen Web-Seite.
 | Speicher | SQLite (`/data/pocketid-mcp.sqlite3`), OAuth-Tokens verschlüsselt in `/data/fastmcp` |
 
 Claude registriert sich beim MCP (Pocket ID kann kein DCR), der MCP leitet die Anmeldung an Pocket ID weiter
-und prüft im ID-Token die Gruppe. Nur Redirects zu `claude.ai`/`claude.com` und Loopback sind erlaubt.
+und prüft im ID-Token die Gruppe. Standard: nur Redirects zu `claude.ai`/`claude.com` und Loopback; mit
+`PIDMCP_ALLOW_ANY_REDIRECT=1` darf sich jeder MCP-Client registrieren (ChatGPT, Cursor, …), Schutz dann nur über
+Zustimmungsseite, Passkey und Gruppe.
 
 ## Stufen
 
