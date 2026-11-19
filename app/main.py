@@ -29,7 +29,8 @@ INSTRUCTIONS = """Verwaltung von Pocket ID (OIDC-Anbieter des Homelabs): OIDC-Cl
 Regeln:
 - Neue Clients immer auf Gruppen beschränken (Standard akadmins), PKCE an lassen, wenn die App es kann.
 - Manche Werkzeuge brauchen eine Freigabe: sie liefern einen Link. Nenne dem Nutzer den Link und rufe nach seiner
-  Bestätigung freigabe_status auf. Nie versuchen, eine Freigabe zu umgehen.
+  Bestätigung freigabe_status auf. Nie versuchen, eine Freigabe zu umgehen. Nicht mehr nötige oder falsche
+  Anfragen mit freigabe_zurueckziehen zurücknehmen (eigene offene Anfragen zeigt meine_freigaben).
 - Client-Secrets und Einmal-Links sind vertraulich: nur dorthin schreiben, wo der Nutzer es verlangt.
 - Der eigene Client dieses MCP, geschützte Gruppen und das eigene Konto sind gesperrt."""
 

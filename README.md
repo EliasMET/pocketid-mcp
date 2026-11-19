@@ -35,7 +35,7 @@ Standard: Lesen frei; Anlegen/Ändern Rückfrage; Löschen, Secrets, Gruppen-/Re
 Passkeys entfernen Freigabe. Pro Werkzeug in der Oberfläche änderbar.
 
 **Immer Freigabe** (unabhängig von der Stufe): Admin-Rechte vergeben, Benutzer sperren, Benutzer in geschützte
-Gruppe aufnehmen, Name/E-Mail oder Claims geschützter Konten/Gruppen ändern; Clients anlegen, die öffentlich sind,
+Gruppe aufnehmen, **jede** Änderung an geschützten Konten (`update_user`), Claims geschützter Konten/Gruppen; Clients anlegen, die öffentlich sind,
 die Zustimmungsseite überspringen, kein PKCE nutzen oder Adressen außerhalb von `PIDMCP_TRUSTED_CALLBACK_DOMAINS`
 haben; bei bestehenden Clients Callback-/Logout-/Launch-URLs, „öffentlich“, Zustimmung, PKCE oder erneute
 Anmeldung lockern.
@@ -63,7 +63,7 @@ Benutzer: `list_users`, `get_user`, `list_user_passkeys`, `create_user`, `update
 `set_user_groups`, `create_one_time_login`, `delete_user_passkey`
 Gruppen/Claims: `list_groups`, `get_group`, `get_custom_claims`, `create_group`, `update_group`,
 `set_custom_claims`, `delete_group`, `set_group_members`, `set_group_allowed_clients`
-System: `freigabe_status`
+System: `freigabe_status`, `meine_freigaben`, `freigabe_zurueckziehen` (nur eigene, ausstehende; laufen immer, auch bei Pause)
 
 ## Entwicklung
 

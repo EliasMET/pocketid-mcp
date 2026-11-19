@@ -23,7 +23,7 @@ async def test_tool_list_and_annotations(server):
     mcp, pol = server
     async with Client(mcp) as c:
         tools = {t.name: t for t in await c.list_tools()}
-    assert len(tools) == len(pol.specs) == 28
+    assert len(tools) == len(pol.specs) == 30
     assert tools["list_clients"].annotations.read_only_hint is True
     assert tools["delete_client"].annotations.destructive_hint is True
     assert "Freigabe" in tools["delete_client"].description
@@ -189,3 +189,34 @@ async def test_approval_only_for_requester(server, claims):
     claims["sub"] = "u-other"
     status = await call(mcp, "freigabe_status", approval_id=approval_id)
     assert status.is_error
+
+
+async def test_withdraw_own_approval(server, fake, claims):
+    mcp, pol = server
+    res = await call(mcp, "delete_client", client_id="c-kite")
+    aid = res.structured_content["id"]
+    mine = await call(mcp, "meine_freigaben")
+    assert [f["id"] for f in mine.structured_content["freigaben"]] == [aid]
+
+    # fremde Anfrage: nicht zurückziehbar
+    claims["sub"] = "u-other"
+    assert (await call(mcp, "freigabe_zurueckziehen", approval_id=aid)).is_error
+    claims["sub"] = ELIAS
+
+    res = await call(mcp, "freigabe_zurueckziehen", approval_id=aid)
+    assert res.structured_content["status"] == "zurückgezogen"
+    assert pol.r.store.get_approval(aid)["status"] == "zurückgezogen"
+    with pytest.raises(Exception):
+        await pol.execute_approval(mcp, aid, "elias")
+    assert "c-kite" in fake.clients
+    assert (await call(mcp, "meine_freigaben")).structured_content["count"] == 0
+    # zweites Zurückziehen geht nicht
+    assert (await call(mcp, "freigabe_zurueckziehen", approval_id=aid)).is_error
+
+
+async def test_withdraw_works_while_paused(server):
+    mcp, pol = server
+    res = await call(mcp, "delete_client", client_id="c-kite")
+    pol.r.store.set_setting("paused", "1")
+    res = await call(mcp, "freigabe_zurueckziehen", approval_id=res.structured_content["id"])
+    assert not res.is_error

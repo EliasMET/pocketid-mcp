@@ -165,6 +165,28 @@ class Store:
             )
             return cur.rowcount == 1
 
+    def withdraw_approval(self, approval_id: str, sub: str) -> bool:
+        """Eigene, noch ausstehende Freigabe zurückziehen (atomar)."""
+        self.expire_approvals()
+        with self._lock:
+            cur = self._db.execute(
+                "UPDATE approvals SET status='zurückgezogen', decided_by='zurückgezogen (Claude)', decided_at=? "
+                "WHERE id=? AND requested_sub=? AND status='ausstehend'",
+                (time.time(), approval_id, sub),
+            )
+            return cur.rowcount == 1
+
+    def list_own_approvals(self, sub: str, limit: int = 20) -> list[dict]:
+        self.expire_approvals()
+        return [
+            dict(r)
+            for r in self._q(
+                "SELECT id,tool,args,created_at,expires_at,status FROM approvals WHERE requested_sub=? "
+                "ORDER BY (status='ausstehend') DESC, created_at DESC LIMIT ?",
+                (sub, limit),
+            )
+        ]
+
     def finish_approval(self, approval_id: str, result: Any = None, error: str | None = None) -> None:
         self._q(
             "UPDATE approvals SET status=?, result=?, error=? WHERE id=?",
