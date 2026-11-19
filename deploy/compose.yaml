@@ -1,0 +1,57 @@
+# pocketid-mcp auf dem mt-server (/DATA/AppData/pocketid-mcp/compose.yaml)
+#
+# Image kommt nie direkt aus der Registry: deploy.sh zieht :latest und taggt es
+# lokal als :deployed. Darum pull_policy: never.
+# Kein veröffentlichter Port: Traefik extern erreicht den Container über
+# traefik-external_backend als http://pocketid-mcp:8000.
+
+name: pocketid-mcp
+
+services:
+  pocketid-mcp:
+    image: ghcr.io/eliasmet/pocketid-mcp:deployed
+    pull_policy: never
+    container_name: pocketid-mcp
+    restart: unless-stopped
+    user: "1000:1000"
+    env_file: .env
+    environment:
+      PIDMCP_DATA_DIR: /data
+      FASTMCP_HOME: /data/fastmcp
+      # Pocket-ID-API direkt im Docker-Netz, nicht über Cloudflare
+      POCKETID_API_URL: http://pocket-id:1411
+      # nur Traefik extern darf X-Forwarded-* setzen
+      FORWARDED_ALLOW_IPS: 172.80.11.0/24
+
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 64
+    tmpfs:
+      - /tmp:size=32m,mode=1777,uid=1000,gid=1000
+    volumes:
+      # SQLite (Freigaben, Stufen, Audit) + fastmcp/ (verschlüsselte OAuth-Tokens), 1000:1000, 700
+      - ./data:/data
+
+    networks:
+      default: {}      # Internet: Discovery/Token bei auth.trophyhub.me
+      backend: {}      # Traefik extern
+      pocketid: {}     # Admin-API von Pocket ID
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    stop_grace_period: 10s
+
+networks:
+  backend:
+    name: traefik-external_backend
+    external: true
+  pocketid:
+    name: pocket-id_default
+    external: true
