@@ -55,6 +55,7 @@ def test_pages_render_logged_in(web):
         r = client.get(path)
         assert r.status_code == 200, path
         assert "default-src 'none'" in r.headers["content-security-policy"]
+        assert "form-action 'self' https://auth.example.test;" in r.headers["content-security-policy"]
     assert "noch" in client.get("/status").text  # Ablauf des API-Schlüssels
 
 
