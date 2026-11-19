@@ -25,10 +25,17 @@ TEMPLATES = Environment(
 
 REAUTH_SECONDS = 300  # Freigeben nur mit frischer Passkey-Anmeldung
 
-CSP = (
-    "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-    "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-)
+def build_csp(issuer: str) -> str:
+    """form-action muss den Anbieter erlauben: Safari prüft auch Weiterleitungen nach einem Formular
+    (Freigeben -> /login?reauth=1 -> Pocket ID)."""
+    from urllib.parse import urlparse
+
+    u = urlparse(issuer)
+    origin = f"{u.scheme}://{u.netloc}"
+    return (
+        "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        f"form-action 'self' {origin}; frame-ancestors 'none'; base-uri 'none'"
+    )
 
 
 def _fmt_ts(ts: float | None) -> str:
@@ -53,6 +60,7 @@ def register_web(mcp: Any, policy: Policy) -> None:
         client_kwargs={"scope": "openid profile email groups", "code_challenge_method": "S256"},
     )
     health_cache: dict[str, Any] = {"ts": 0.0, "ok": None}
+    csp = build_csp(cfg.oidc_issuer)
 
     # ------------------------------------------------------------------ helpers
     def render(request: Request, name: str, **ctx: Any) -> HTMLResponse:
@@ -67,7 +75,7 @@ def register_web(mcp: Any, policy: Policy) -> None:
         return secure(HTMLResponse(html))
 
     def secure(resp: Response) -> Response:
-        resp.headers["Content-Security-Policy"] = CSP
+        resp.headers["Content-Security-Policy"] = csp
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["Referrer-Policy"] = "same-origin"
         resp.headers["Cache-Control"] = "no-store"
