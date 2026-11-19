@@ -78,7 +78,7 @@ def register_web(mcp: Any, policy: Policy) -> None:
         resp.headers["Content-Security-Policy"] = csp
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["Referrer-Policy"] = "same-origin"
-        resp.headers["Cache-Control"] = "no-store"
+        resp.headers["Cache-Control"] = "no-store, no-transform"  # Cloudflare soll kein Skript (WebMCP, Insights) einschleusen
         return resp
 
     def current_user(request: Request) -> dict | None:
