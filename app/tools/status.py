@@ -1,4 +1,4 @@
-"""Abfrage von Freigaben."""
+"""Tools for checking and managing your own approval requests."""
 
 from __future__ import annotations
 
@@ -6,57 +6,59 @@ import json
 import time
 
 from ..runtime import rt
-from . import FREI, spec
+from . import ALLOW, spec
+
+A = "System"
 
 
-@spec("System", read_only=True, stage=FREI, fixed=True)
-async def freigabe_status(approval_id: str) -> dict:
-    """Fragt den Stand einer Freigabe ab. Nach Freigabe auf der Web-Seite steht hier einmalig das Ergebnis
-    des Werkzeugs (danach wird es gelöscht)."""
+@spec(A, read_only=True, stage=ALLOW, fixed=True)
+async def approval_status(approval_id: str) -> dict:
+    """Shows the state of an approval request. Once it has been approved in the web UI, the tool result is
+    returned here exactly once (and deleted afterwards)."""
     from ..policy import current_caller
 
     r = rt()
     caller = current_caller()
     a = r.store.get_approval(approval_id)
     if a is None or a["requested_sub"] != caller.sub:
-        raise ValueError("Freigabe nicht gefunden")
+        raise ValueError("Approval not found")
     out = {
         "id": a["id"],
-        "werkzeug": a["tool"],
+        "tool": a["tool"],
         "status": a["status"],
-        "entschieden_von": a["decided_by"],
-        "link": f"{r.cfg.public_url}/freigaben/{a['id']}",
+        "decided_by": a["decided_by"],
+        "link": f"{r.cfg.public_url}/approvals/{a['id']}",
     }
-    if a["status"] == "erledigt":
+    if a["status"] == "done":
         if a["fetched"]:
-            out["ergebnis"] = "wurde bereits abgeholt"
+            out["result"] = "already fetched"
         else:
-            out["ergebnis"] = json.loads(a["result"]) if a["result"] else None
+            out["result"] = json.loads(a["result"]) if a["result"] else None
             r.store.mark_fetched(a["id"])
-    elif a["status"] == "fehlgeschlagen":
-        out["fehler"] = a["error"]
+    elif a["status"] == "failed":
+        out["error"] = a["error"]
     return out
 
 
-@spec("System", read_only=True, stage=FREI, fixed=True)
-async def freigabe_zurueckziehen(approval_id: str) -> dict:
-    """Zieht eine eigene, noch ausstehende Freigabe-Anfrage zurück (z. B. falsche Argumente oder nicht mehr
-    nötig). Sie kann danach nicht mehr freigegeben werden. Ändert nichts in Pocket ID."""
+@spec(A, read_only=True, stage=ALLOW, fixed=True)
+async def withdraw_approval(approval_id: str) -> dict:
+    """Withdraws one of your own pending approval requests (e.g. wrong arguments or no longer needed).
+    It can no longer be approved afterwards. Changes nothing in Pocket ID."""
     from ..policy import current_caller
 
     r = rt()
     caller = current_caller()
     a = r.store.get_approval(approval_id)
     if a is None or a["requested_sub"] != caller.sub:
-        raise ValueError("Freigabe nicht gefunden")
+        raise ValueError("Approval not found")
     if not r.store.withdraw_approval(approval_id, caller.sub):
-        raise ValueError(f"Freigabe steht nicht mehr aus (Status: {a['status']})")
-    return {"id": approval_id, "werkzeug": a["tool"], "status": "zurückgezogen"}
+        raise ValueError(f"Approval is no longer pending (status: {a['status']})")
+    return {"id": approval_id, "tool": a["tool"], "status": "withdrawn"}
 
 
-@spec("System", read_only=True, stage=FREI, fixed=True)
-async def meine_freigaben(nur_ausstehende: bool = True) -> dict:
-    """Listet die eigenen Freigabe-Anfragen (Standard: nur ausstehende) mit ID, Werkzeug, Argumenten und Ablauf."""
+@spec(A, read_only=True, stage=ALLOW, fixed=True)
+async def list_my_approvals(pending_only: bool = True) -> dict:
+    """Lists your own approval requests (default: pending only) with ID, tool, arguments and expiry."""
     from ..policy import current_caller
     from ..store import redact
 
@@ -65,13 +67,13 @@ async def meine_freigaben(nur_ausstehende: bool = True) -> dict:
     items = [
         {
             "id": a["id"],
-            "werkzeug": a["tool"],
-            "argumente": redact(json.loads(a["args"])),
+            "tool": a["tool"],
+            "arguments": redact(json.loads(a["args"])),
             "status": a["status"],
-            "verfaellt_in_minuten": max(0, round((a["expires_at"] - time.time()) / 60)) if a["status"] == "ausstehend" else None,
-            "link": f"{r.cfg.public_url}/freigaben/{a['id']}",
+            "expires_in_minutes": max(0, round((a["expires_at"] - time.time()) / 60)) if a["status"] == "pending" else None,
+            "link": f"{r.cfg.public_url}/approvals/{a['id']}",
         }
         for a in r.store.list_own_approvals(caller.sub)
-        if not nur_ausstehende or a["status"] == "ausstehend"
+        if not pending_only or a["status"] == "pending"
     ]
-    return {"freigaben": items, "count": len(items)}
+    return {"approvals": items, "count": len(items)}

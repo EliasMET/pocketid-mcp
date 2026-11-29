@@ -1,4 +1,4 @@
-"""Einstieg: FastMCP-Server mit OIDC-Proxy zu Pocket ID, Werkzeugen, Prüf-Middleware und Web-Oberfläche."""
+"""Entry point: FastMCP server with an OIDC proxy to Pocket ID, tools, guard middleware and web UI."""
 
 from __future__ import annotations
 
@@ -25,21 +25,21 @@ CLAUDE_REDIRECTS = [
     "http://127.0.0.1:*",
 ]
 
-INSTRUCTIONS = """Verwaltung von Pocket ID (OIDC-Anbieter des Homelabs): OIDC-Clients, Benutzer, Gruppen und Claims.
-Regeln:
-- Neue Clients immer auf Gruppen beschränken (Standard admins), PKCE an lassen, wenn die App es kann.
-- Manche Werkzeuge brauchen eine Freigabe: sie liefern einen Link. Nenne dem Nutzer den Link und rufe nach seiner
-  Bestätigung freigabe_status auf. Nie versuchen, eine Freigabe zu umgehen. Nicht mehr nötige oder falsche
-  Anfragen mit freigabe_zurueckziehen zurücknehmen (eigene offene Anfragen zeigt meine_freigaben).
-- Client-Secrets und Einmal-Links sind vertraulich: nur dorthin schreiben, wo der Nutzer es verlangt.
-- Der eigene Client dieses MCP, geschützte Gruppen und das eigene Konto sind gesperrt."""
+INSTRUCTIONS = """Administration of Pocket ID (OpenID Connect provider): OIDC clients, users, groups and claims.
+Rules:
+- Always restrict new clients to groups and keep PKCE enabled if the app supports it.
+- Some tools require approval: they return a link. Give the user the link and call approval_status after they
+  confirm. Never try to bypass an approval. Withdraw requests that are wrong or no longer needed with
+  withdraw_approval (list_my_approvals shows your open requests).
+- Client secrets and one-time links are confidential: only put them where the user asks for them.
+- This server's own client, protected groups and your own account are locked."""
 
 
 def redirect_patterns(cfg: Config) -> list[str] | None:
-    """Erlaubte Redirects für MCP-Clients. None = jeder Client (ChatGPT, Cursor, …); nur unsichere Schemata gesperrt."""
+    """Allowed redirects for MCP clients. None = any client (ChatGPT, Cursor, …); only unsafe schemes are blocked."""
     if cfg.allow_any_redirect:
         logging.getLogger("pocketid_mcp").warning(
-            "PIDMCP_ALLOW_ANY_REDIRECT aktiv: jeder MCP-Client darf sich registrieren (Schutz: Zustimmung, Passkey, Gruppe)"
+            "PIDMCP_ALLOW_ANY_REDIRECT is on: any MCP client may register (protection: consent, passkey, group)"
         )
         return None
     return CLAUDE_REDIRECTS + cfg.extra_redirect_uris
@@ -62,9 +62,9 @@ def build_mcp(cfg: Config, auth: object | None = None, transport=None) -> tuple[
             allowed_client_redirect_uris=redirect_patterns(cfg),
             jwt_signing_key=cfg.jwt_signing_key,
             require_authorization_consent=True,
-            # Pocket ID prüft "resource" (RFC 8707) gegen eingetragene APIs und lehnt unbekannte ab
-            # ("The 'resource' or 'scope' parameter is invalid"). Der MCP stellt seine eigenen Tokens aus
-            # und prüft das ID-Token (aud = eigene Client-ID) – der Parameter wird oben nicht gebraucht.
+            # Pocket ID checks "resource" (RFC 8707) against registered APIs and rejects unknown ones
+            # ("The 'resource' or 'scope' parameter is invalid"). The MCP server issues its own tokens and
+            # verifies the ID token (aud = own client ID) – the parameter is not needed upstream.
             forward_resource=False,
         )
 

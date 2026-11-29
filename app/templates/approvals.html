@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Approvals</h1>
+<div class="card">
+{% if not items %}<p class="muted">No approvals yet.</p>{% else %}
+<table>
+<tr><th>Time</th><th>Tool</th><th>By</th><th>Status</th><th></th></tr>
+{% for a in items %}
+<tr>
+  <td>{{ a.created_at|ts }}</td>
+  <td><code>{{ a.tool }}</code></td>
+  <td>{{ a.requested_by }}</td>
+  <td>{% if a.status == 'pending' %}<span class="badge warn">pending</span>{% elif a.status == 'done' %}<span class="badge ok">done</span>{% elif a.status in ('denied','failed') %}<span class="badge bad">{{ a.status }}</span>{% else %}<span class="badge">{{ a.status }}</span>{% endif %}</td>
+  <td><a href="/approvals/{{ a.id }}">View</a></td>
+</tr>
+{% endfor %}
+</table>
+{% endif %}
+</div>
+{% endblock %}

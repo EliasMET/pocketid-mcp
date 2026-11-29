@@ -1,4 +1,4 @@
-"""Werkzeuge für OIDC-Clients."""
+"""Tools for OIDC clients."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ from pydantic import Field
 
 from ..pocketid import q
 from ..runtime import rt
-from . import FREI, FREIGABE, RUECKFRAGE, spec
+from . import ALLOW, APPROVAL, CONFIRM, spec
 
-A = "OIDC-Clients"
+A = "OIDC clients"
 
 
 def _summary(c: dict) -> dict:
@@ -28,7 +28,7 @@ def _summary(c: dict) -> dict:
 
 
 def _update_body(c: dict) -> dict:
-    """Aktuellen Stand in den Body für PUT /oidc/clients/:id übersetzen (nichts geht verloren)."""
+    """Turn the current state into a body for PUT /oidc/clients/:id (nothing gets lost)."""
     creds = c.get("credentials") or {}
     return {
         "name": c["name"],
@@ -53,41 +53,45 @@ def _update_body(c: dict) -> dict:
     }
 
 
-@spec(A, read_only=True, stage=FREI)
+@spec(A, read_only=True, stage=ALLOW)
 async def list_clients(
-    search: Annotated[str | None, Field(description="Optionaler Suchbegriff (Name)")] = None,
+    search: Annotated[str | None, Field(description="Optional search term (name)")] = None,
 ) -> dict:
-    """Listet alle OIDC-Clients in Pocket ID (ID, Name, Callbacks, öffentlich, PKCE, Gruppenbeschränkung)."""
+    """Lists all OIDC clients in Pocket ID (ID, name, callbacks, public, PKCE, group restriction)."""
     items = await rt().api.list_all("/oidc/clients", search=search)
     return {"clients": [_summary(c) for c in items], "count": len(items)}
 
 
-@spec(A, read_only=True, stage=FREI)
+@spec(A, read_only=True, stage=ALLOW)
 async def get_client(client_id: str) -> dict:
-    """Zeigt einen OIDC-Client mit allen Einstellungen, erlaubten Gruppen und Secret-Liste (ohne Secret-Werte)."""
+    """Shows an OIDC client with all settings, allowed groups and its secret list (without secret values)."""
     return await rt().api.get(f"/oidc/clients/{q(client_id)}")
 
 
-@spec(A, read_only=False, stage=RUECKFRAGE)
+@spec(A, read_only=False, stage=CONFIRM)
 async def create_client(
     name: Annotated[str, Field(max_length=50)],
-    callback_urls: Annotated[list[str], Field(description="Erlaubte Redirect-/Callback-URLs")],
+    callback_urls: Annotated[list[str], Field(description="Allowed redirect/callback URLs")],
     allowed_groups: Annotated[
-        list[str],
-        Field(min_length=1, description="Gruppen (Name oder ID), die sich anmelden dürfen. Standard: admins"),
-    ] = ["admins"],
+        list[str] | None,
+        Field(
+            min_length=1,
+            description="Groups (name or ID) that may sign in. Default: the groups allowed to use this MCP server",
+        ),
+    ] = None,
     description: str = "",
     logout_callback_urls: list[str] = [],
     backchannel_logout_url: str = "",
-    is_public: Annotated[bool, Field(description="Öffentlicher Client ohne Secret (SPA/Mobile)")] = False,
+    is_public: Annotated[bool, Field(description="Public client without a secret (SPA/mobile)")] = False,
     pkce: bool = True,
     skip_consent: bool = False,
     launch_url: str | None = None,
-    client_id: Annotated[str | None, Field(description="Eigene Client-ID (optional, sonst zufällig)")] = None,
+    client_id: Annotated[str | None, Field(description="Custom client ID (optional, random otherwise)")] = None,
 ) -> dict:
-    """Legt einen neuen OIDC-Client an, beschränkt ihn auf die angegebenen Gruppen und gibt Client-ID und
-    (bei vertraulichen Clients) das erzeugte Secret zurück."""
+    """Creates a new OIDC client, restricts it to the given groups and returns the client ID and (for
+    confidential clients) the generated secret."""
     r = rt()
+    allowed_groups = list(allowed_groups or r.cfg.allowed_groups)
     group_ids = await r.resolve_group_ids(allowed_groups)
     body: dict[str, Any] = {
         "name": name,
@@ -119,11 +123,11 @@ async def create_client(
         "allowed_groups": allowed_groups,
         "issuer": r.cfg.pocketid_public_url,
         "discovery": f"{r.cfg.pocketid_public_url}/.well-known/openid-configuration",
-        "hinweis": "Secret jetzt sicher ablegen (z. B. .env der App, 600) – Pocket ID zeigt es nie wieder.",
+        "note": "Store the secret safely now (e.g. in the app's .env, mode 600) – Pocket ID never shows it again.",
     }
 
 
-@spec(A, read_only=False, stage=RUECKFRAGE, target="client_id")
+@spec(A, read_only=False, stage=CONFIRM, target="client_id")
 async def update_client(
     client_id: str,
     name: str | None = None,
@@ -139,8 +143,8 @@ async def update_client(
     access_token_minutes: int | None = None,
     refresh_token_minutes: int | None = None,
 ) -> dict:
-    """Ändert Einstellungen eines OIDC-Clients. Nur angegebene Felder werden geändert, alles andere bleibt.
-    Änderungen an Callback-URLs oder 'öffentlich' brauchen immer eine Freigabe."""
+    """Changes settings of an OIDC client. Only the given fields are changed, everything else stays.
+    Changes to callback URLs or 'public' always require approval."""
     api = rt().api
     current = await api.get(f"/oidc/clients/{q(client_id)}")
     body = _update_body(current)
@@ -164,16 +168,16 @@ async def update_client(
     return _summary(updated)
 
 
-@spec(A, read_only=False, stage=RUECKFRAGE, target="client_id")
+@spec(A, read_only=False, stage=CONFIRM, target="client_id")
 async def set_client_logo(
     client_id: str,
-    svg: Annotated[str | None, Field(description="SVG-Quelltext des Logos")] = None,
-    png_base64: Annotated[str | None, Field(description="PNG als Base64 (alternativ zu svg)")] = None,
-    dark: Annotated[bool, Field(description="Logo für den dunklen Modus statt des hellen")] = False,
+    svg: Annotated[str | None, Field(description="SVG source of the logo")] = None,
+    png_base64: Annotated[str | None, Field(description="PNG as base64 (alternative to svg)")] = None,
+    dark: Annotated[bool, Field(description="Logo for dark mode instead of light mode")] = False,
 ) -> dict:
-    """Lädt ein Logo (SVG oder PNG, max. 2 MB) für einen OIDC-Client hoch."""
+    """Uploads a logo (SVG or PNG, max. 2 MB) for an OIDC client."""
     if bool(svg) == bool(png_base64):
-        raise ValueError("Genau eins von svg oder png_base64 angeben")
+        raise ValueError("Provide exactly one of svg or png_base64")
     if svg:
         data, fname, ctype = svg.encode(), "logo.svg", "image/svg+xml"
     else:
@@ -187,20 +191,20 @@ async def set_client_logo(
     return {"ok": True, "client_id": client_id, "dark": dark}
 
 
-@spec(A, read_only=False, stage=FREIGABE, target="client_id")
+@spec(A, read_only=False, stage=APPROVAL, target="client_id")
 async def delete_client(client_id: str) -> dict:
-    """Löscht einen OIDC-Client endgültig. Alle Apps, die ihn nutzen, können sich danach nicht mehr anmelden."""
+    """Permanently deletes an OIDC client. Apps using it can no longer sign in afterwards."""
     await rt().api.delete(f"/oidc/clients/{q(client_id)}")
     return {"ok": True, "deleted": client_id}
 
 
-@spec(A, read_only=False, stage=FREIGABE, target="client_id")
+@spec(A, read_only=False, stage=APPROVAL, target="client_id")
 async def create_client_secret(
     client_id: str,
-    expires_at: Annotated[str | None, Field(description="Ablaufzeit ISO 8601, leer = unbegrenzt")] = None,
+    expires_at: Annotated[str | None, Field(description="Expiry as ISO 8601, empty = never")] = None,
 ) -> dict:
-    """Erzeugt ein zusätzliches Client-Secret und gibt es einmalig zurück. Alte Secrets bleiben gültig,
-    bis sie mit delete_client_secret entfernt werden."""
+    """Creates an additional client secret and returns it once. Old secrets stay valid until they are
+    removed with delete_client_secret."""
     body: dict[str, Any] = {}
     if expires_at:
         body["expiresAt"] = expires_at
@@ -209,26 +213,26 @@ async def create_client_secret(
         "client_id": client_id,
         "secret_id": created.get("id"),
         "client_secret": created.get("secret"),
-        "hinweis": "Secret jetzt sicher ablegen – Pocket ID zeigt es nie wieder.",
+        "note": "Store the secret safely now – Pocket ID never shows it again.",
     }
 
 
-@spec(A, read_only=False, stage=FREIGABE, target="client_id")
+@spec(A, read_only=False, stage=APPROVAL, target="client_id")
 async def delete_client_secret(client_id: str, secret_id: str) -> dict:
-    """Entfernt ein Client-Secret (IDs stehen in get_client unter credentials.secrets)."""
+    """Removes a client secret (IDs are listed by get_client under credentials.secrets)."""
     await rt().api.delete(f"/oidc/clients/{q(client_id)}/secrets/{q(secret_id)}")
     return {"ok": True, "client_id": client_id, "deleted_secret": secret_id}
 
 
-@spec(A, read_only=False, stage=FREIGABE, target="client_id")
+@spec(A, read_only=False, stage=APPROVAL, target="client_id")
 async def set_client_allowed_groups(
     client_id: str,
     groups: Annotated[
         list[str],
-        Field(description="Gruppen (Name oder ID). Leere Liste = JEDER Pocket-ID-Benutzer darf sich anmelden."),
+        Field(description="Groups (name or ID). Empty list = EVERY Pocket ID user may sign in."),
     ],
 ) -> dict:
-    """Legt fest, welche Gruppen sich bei einem Client anmelden dürfen (ersetzt die bisherige Liste)."""
+    """Sets which groups may sign in to a client (replaces the current list)."""
     r = rt()
     group_ids = await r.resolve_group_ids(groups)
     current = await r.api.get(f"/oidc/clients/{q(client_id)}")
@@ -239,4 +243,4 @@ async def set_client_allowed_groups(
         await r.api.put(f"/oidc/clients/{q(client_id)}", json=body)
     if restricted:
         await r.api.put(f"/oidc/clients/{q(client_id)}/allowed-user-groups", json={"userGroupIds": group_ids})
-    return {"ok": True, "client_id": client_id, "allowed_groups": groups, "unbeschraenkt": not restricted}
+    return {"ok": True, "client_id": client_id, "allowed_groups": groups, "unrestricted": not restricted}

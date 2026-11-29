@@ -1,19 +1,19 @@
 {% extends "base.html" %}
 {% block body %}
-<h1>Audit-Log</h1>
+<h1>Audit log</h1>
 <div class="card">
 <table>
-<tr><th>Zeit</th><th>Wer</th><th>Werkzeug</th><th>Stufe</th><th>Ergebnis</th><th>Argumente</th></tr>
+<tr><th>Time</th><th>Who</th><th>Tool</th><th>Stage</th><th>Outcome</th><th>Arguments</th></tr>
 {% for e in items %}
 <tr>
   <td style="white-space:nowrap">{{ e.ts|ts }}</td>
   <td>{{ e.actor }}</td>
   <td><code>{{ e.tool }}</code></td>
   <td>{{ e.stage }}</td>
-  <td class="{% if e.outcome in ('abgelehnt','fehlgeschlagen') %}bad{% elif e.outcome == 'wartet' %}warn{% else %}ok{% endif %}">{{ e.outcome }}{% if e.detail %}<br><span class="muted">{{ e.detail }}</span>{% endif %}</td>
+  <td class="{% if e.outcome in ('denied','failed') %}bad{% elif e.outcome == 'waiting' %}warn{% else %}ok{% endif %}">{{ e.outcome }}{% if e.detail %}<br><span class="muted">{{ e.detail }}</span>{% endif %}</td>
   <td><code>{{ e.args }}</code></td>
 </tr>
-{% else %}<tr><td colspan="6" class="muted">Noch keine Einträge.</td></tr>
+{% else %}<tr><td colspan="6" class="muted">No entries yet.</td></tr>
 {% endfor %}
 </table>
 </div>

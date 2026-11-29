@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Tools and stages</h1>
+<div class="card muted">
+  <b>Allow</b>: runs immediately. <b>Confirm</b>: runs immediately, but the tool is marked as destructive so MCP clients ask before running it.
+  <b>Approval</b>: the server waits until you approve it here. <b>Off</b>: the tool is hidden and blocked.
+  Regardless of the stage, admin rights, disabling users, protected groups and callback changes always require approval; the protection list (own client, protected groups, your own account) is never allowed.
+  Changes apply on the server immediately; clients see new annotations after reconnecting.
+</div>
+<form method="post">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+{% for area, items in areas.items() %}
+<div class="card">
+<h2>{{ area }}</h2>
+<table>
+{% for it in items %}
+<tr>
+  <td><code>{{ it.spec.name }}</code>{% if it.spec.read_only %} <span class="badge">read-only</span>{% endif %}<br><span class="muted">{{ it.doc }}</span></td>
+  <td style="white-space:nowrap">
+  {% if it.spec.fixed %}<span class="muted">{{ labels[it.stage] }} (fixed)</span>{% else %}
+  <select name="stage_{{ it.spec.name }}">
+    {% for s in stages %}<option value="{{ s }}" {% if s == it.stage %}selected{% endif %}>{{ labels[s] }}{% if s == it.spec.default_stage %} (default){% endif %}</option>{% endfor %}
+  </select>{% if it.changed %} <span class="badge warn">changed</span>{% endif %}
+  {% endif %}
+  </td>
+</tr>
+{% endfor %}
+</table>
+</div>
+{% endfor %}
+<p><button class="primary">Save</button></p>
+</form>
+{% endblock %}

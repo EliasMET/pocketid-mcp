@@ -1,4 +1,4 @@
-"""Zugang, Stufen, Schutzliste, Freigaben und Audit – als FastMCP-Middleware vor jedem Werkzeug."""
+"""Access, stages, protection list, approvals and audit – as FastMCP middleware in front of every tool."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from pydantic import ConfigDict, ValidationError, create_model
 from .pocketid import PocketIDError, q
 from .runtime import Runtime, rt
 from .store import redact
-from .tools import AUS, FREI, FREIGABE, RUECKFRAGE, STAGES, ToolSpec
+from .tools import APPROVAL, CONFIRM, OFF, STAGES, ToolSpec
 
 log = logging.getLogger("pocketid_mcp.audit")
 
@@ -29,14 +29,14 @@ class Forbidden(Exception):
     pass
 
 
-# IDs und Namen, die in API-Pfade gehen: keine Schrägstriche, ?, #, %, Leerzeichen, kein "." / ".."
+# IDs and names that end up in API paths: no slashes, ?, #, %, spaces, no "." / ".."
 ID_RE = re.compile(r"^(?!\.+$)[A-Za-z0-9_.@-]{1,128}$")
 ID_KEYS = {"client_id", "user_id", "group_id", "secret_id", "passkey_id", "approval_id", "target_id"}
 ID_LIST_KEYS = {"client_ids", "users", "groups", "allowed_groups"}
 
 
 def build_args_model(fn: Any) -> Any:
-    """Strenges Pydantic-Modell aus der Signatur: keine Typumwandlung ("true" ist kein bool), keine Extra-Felder."""
+    """Strict Pydantic model from the signature: no coercion ("true" is not a bool), no extra fields."""
     hints = get_type_hints(fn, include_extras=True)
     fields: dict[str, Any] = {}
     for pname, param in inspect.signature(fn).parameters.items():
@@ -66,26 +66,26 @@ class Caller:
 def caller_from_claims(claims: dict, allowed_groups: list[str]) -> Caller:
     groups = claims.get("groups") or []
     if not isinstance(groups, list):
-        raise Forbidden("Kein Zugang: groups-Claim fehlt oder hat falsches Format")
+        raise Forbidden("Access denied: groups claim is missing or has the wrong format")
     caller = Caller(
         sub=str(claims.get("sub") or ""),
         name=str(claims.get("preferred_username") or claims.get("email") or claims.get("sub") or "?"),
         groups=tuple(groups),
     )
     if not caller.sub or not set(caller.groups) & set(allowed_groups):
-        raise Forbidden("Kein Zugang: Konto ist in keiner erlaubten Gruppe")
+        raise Forbidden("Access denied: account is not in any allowed group")
     return caller
 
 
 def current_caller() -> Caller:
     token = get_access_token()
     if token is None:
-        raise Forbidden("Nicht angemeldet")
+        raise Forbidden("Not signed in")
     return caller_from_claims(token.claims or {}, rt().cfg.allowed_groups)
 
 
 # --------------------------------------------------------------------------
-# Stufen
+# Stages
 # --------------------------------------------------------------------------
 class Policy:
     def __init__(self, runtime: Runtime, specs: dict[str, ToolSpec]):
@@ -94,21 +94,21 @@ class Policy:
         self.models = {name: build_args_model(spec.fn) for name, spec in specs.items()}
 
     def validate(self, name: str, args: dict) -> dict:
-        """Argumente streng prüfen und mit Standardwerten zurückgeben – alle weiteren Prüfungen nutzen nur das."""
+        """Validate arguments strictly and return them with defaults – all further checks only use this."""
         try:
             data = self.models[name].model_validate(args).model_dump()
         except ValidationError as exc:
             first = exc.errors()[0]
             loc = ".".join(str(x) for x in first.get("loc", ()))
-            raise Forbidden(f"Ungültige Argumente ({loc}: {first.get('msg')})") from None
+            raise Forbidden(f"Invalid arguments ({loc}: {first.get('msg')})") from None
         for key in ID_KEYS:
             val = data.get(key)
             if val is not None and not ID_RE.match(val):
-                raise Forbidden(f"Ungültige ID in {key}")
+                raise Forbidden(f"Invalid ID in {key}")
         for key in ID_LIST_KEYS:
             for val in data.get(key) or []:
                 if not ID_RE.match(val):
-                    raise Forbidden(f"Ungültiger Eintrag in {key}")
+                    raise Forbidden(f"Invalid entry in {key}")
         return data
 
     async def _is_protected_user(self, user: str, caller_sub: str) -> bool:
@@ -128,7 +128,7 @@ class Policy:
     def stage(self, name: str) -> str:
         spec = self.specs.get(name)
         if spec is None:
-            return AUS
+            return OFF
         if spec.fixed:
             return spec.default_stage
         override = self.r.store.stage_overrides().get(name)
@@ -138,34 +138,34 @@ class Policy:
         return self.r.store.get_setting("paused", "0") == "1"
 
     # ----------------------------------------------------------------------
-    # Immer Freigabe, egal welche Stufe eingestellt ist
+    # Always requires approval, whatever stage is configured
     # ----------------------------------------------------------------------
     async def escalation(self, name: str, args: dict, caller_sub: str) -> str | None:
         trusted = self.r.cfg.trusted_callback_domains
         if name == "update_user":
             if args.get("is_admin") is True:
-                return "Admin-Rechte vergeben"
+                return "grant admin rights"
             if args.get("disabled") is True:
-                return "Benutzer sperren"
+                return "disable user"
             if await self._is_protected_user(args["user_id"], caller_sub):
-                return "Änderung an einem geschützten Konto"
+                return "change a protected account"
         if name == "create_user":
             if args.get("is_admin"):
-                return "Admin-Rechte vergeben"
+                return "grant admin rights"
             if args.get("groups"):
                 try:
                     ids = set(await self.r.resolve_group_ids(list(args["groups"])))
                 except ValueError:
                     ids = set()
                 if ids & await self.r.protected_group_ids():
-                    return "Benutzer in geschützte Gruppe aufnehmen"
+                    return "add user to a protected group"
         if name == "create_client":
             if args.get("is_public"):
-                return "öffentlicher Client"
+                return "public client"
             if args.get("skip_consent"):
-                return "Client ohne Zustimmungsseite"
+                return "client without consent screen"
             if not args.get("pkce"):
-                return "Client ohne PKCE"
+                return "client without PKCE"
             urls = list(args.get("callback_urls") or []) + list(args.get("logout_callback_urls") or [])
             if args.get("backchannel_logout_url"):
                 urls.append(args["backchannel_logout_url"])
@@ -173,27 +173,28 @@ class Policy:
                 urls.append(args["launch_url"])
             bad = [u for u in urls if not _host_trusted(u, trusted)]
             if bad:
-                return f"Adresse außerhalb von {', '.join(trusted)}: {bad[0]}"
+                where = ", ".join(trusted) if trusted else "trusted domains (none configured)"
+                return f"URL outside {where}: {bad[0]}"
         if name == "update_client":
             for key in ("callback_urls", "logout_callback_urls", "backchannel_logout_url", "is_public", "launch_url"):
                 if args.get(key) is not None:
-                    return f"Sicherheitsrelevantes Feld ändern ({key})"
+                    return f"change security-relevant field ({key})"
             if args.get("skip_consent") is True:
-                return "Zustimmungsseite abschalten"
+                return "disable consent screen"
             if args.get("pkce") is False:
-                return "PKCE abschalten"
+                return "disable PKCE"
             if args.get("requires_reauthentication") is False:
-                return "erneute Anmeldung abschalten"
+                return "disable re-authentication"
         if name == "set_custom_claims":
             target = args["target_id"]
             if args["target"] == "group" and await self._is_protected_group(target):
-                return "Claims einer geschützten Gruppe ändern"
+                return "change claims of a protected group"
             if args["target"] == "user" and await self._is_protected_user(target, caller_sub):
-                return "Claims eines geschützten Kontos ändern"
+                return "change claims of a protected account"
         return None
 
     # ----------------------------------------------------------------------
-    # Schutzliste: nie erlaubt
+    # Protection list: never allowed
     # ----------------------------------------------------------------------
     async def check_protection(self, name: str, args: dict, caller_sub: str) -> None:
         spec = self.specs.get(name)
@@ -205,17 +206,17 @@ class Policy:
         cid = args.get("client_id")
         if name == "create_client":
             if cid and cid.lower() == own.lower():
-                raise Forbidden("Diese Client-ID ist reserviert (eigener Client geschützt)")
+                raise Forbidden("This client ID is reserved (own client is protected)")
         elif cid:
             if cid.lower() == own.lower():
-                raise Forbidden("Der eigene Client des MCP ist geschützt")
-            # Vergleich mit der ID, die Pocket ID tatsächlich auflöst
+                raise Forbidden("The MCP server's own client is protected")
+            # Compare with the ID Pocket ID actually resolves
             try:
                 found = await self.r.api.get(f"/oidc/clients/{q(cid)}")
             except PocketIDError:
                 found = None
             if isinstance(found, dict) and str(found.get("id", "")).lower() == own.lower():
-                raise Forbidden("Der eigene Client des MCP ist geschützt")
+                raise Forbidden("The MCP server's own client is protected")
         if name == "set_group_allowed_clients":
             try:
                 gid = (await self.r.resolve_group_ids([args["group_id"]]))[0]
@@ -225,9 +226,9 @@ class Policy:
                 had_own = None
             wants_own = any(c.lower() == own.lower() for c in args.get("client_ids") or [])
             if had_own is None or had_own != wants_own:
-                raise Forbidden("Zugang zum eigenen Client des MCP (geschützt) lässt sich hier nicht ändern")
+                raise Forbidden("Access to the MCP server's own client (protected) cannot be changed here")
 
-        # Gruppen
+        # Groups
         if "group_id" in args:
             try:
                 gid = (await self.r.resolve_group_ids([args["group_id"]]))[0]
@@ -235,7 +236,7 @@ class Policy:
                 gid = None
             if gid and gid in await self.r.protected_group_ids():
                 if name in ("delete_group", "update_group"):
-                    raise Forbidden("Geschützte Gruppe kann nicht gelöscht oder umbenannt werden")
+                    raise Forbidden("A protected group cannot be deleted or renamed")
                 if name == "set_group_members":
                     wanted = set()
                     for u in args.get("users") or []:
@@ -245,9 +246,9 @@ class Policy:
                             pass
                     missing = await self.r.protected_user_ids(caller_sub) - wanted
                     if missing:
-                        raise Forbidden("Geschützte Konten müssen Mitglied der geschützten Gruppe bleiben")
+                        raise Forbidden("Protected accounts must stay members of the protected group")
 
-        # Benutzer
+        # Users
         if "user_id" in args and name != "create_user":
             try:
                 uid = await self.r.resolve_user_id(args["user_id"])
@@ -255,57 +256,54 @@ class Policy:
                 uid = None
             if uid and uid in await self.r.protected_user_ids(caller_sub):
                 if name in ("delete_user", "delete_user_passkey", "create_one_time_login"):
-                    raise Forbidden("Geschütztes Konto: Löschen, Passkeys entfernen und Einmal-Links sind gesperrt")
+                    raise Forbidden("Protected account: deleting, removing passkeys and one-time links are blocked")
                 if name == "update_user" and (args.get("disabled") is True or args.get("is_admin") is False):
-                    raise Forbidden("Geschütztes Konto kann nicht gesperrt oder herabgestuft werden")
+                    raise Forbidden("A protected account cannot be disabled or demoted")
                 if name == "set_user_groups":
                     try:
                         wanted = set(await self.r.resolve_group_ids(list(args.get("groups") or [])))
                     except ValueError:
                         wanted = set()
                     if not (await self.r.protected_group_ids()) <= wanted:
-                        raise Forbidden("Geschütztes Konto muss in den geschützten Gruppen bleiben")
-
-        # Gruppen-Beschränkung eines Clients: geschützte Gruppe darf beim eigenen Client nicht fehlen
-        # (eigener Client ist oben schon komplett gesperrt)
+                        raise Forbidden("A protected account must stay in the protected groups")
 
     # ----------------------------------------------------------------------
-    # Freigaben ausführen (aus der Web-Oberfläche)
+    # Execute approvals (from the web UI)
     # ----------------------------------------------------------------------
     async def execute_approval(self, mcp: Any, approval_id: str, approver: str) -> dict:
         a = self.r.store.get_approval(approval_id)
         if a is None:
-            raise Forbidden("Freigabe nicht gefunden")
+            raise Forbidden("Approval not found")
         if not self.r.store.claim_approval(approval_id, approver, approve=True):
-            raise Forbidden("Freigabe steht nicht mehr aus")
+            raise Forbidden("Approval is no longer pending")
         args = json.loads(a["args"])
         name = a["tool"]
         try:
             if self.paused():
-                raise Forbidden("MCP ist pausiert")
-            if self.stage(name) == AUS:
-                raise Forbidden("Werkzeug ist inzwischen ausgeschaltet")
+                raise Forbidden("The MCP server is paused")
+            if self.stage(name) == OFF:
+                raise Forbidden("Tool has been turned off in the meantime")
             args = self.validate(name, args)
             await self.check_protection(name, args, a["requested_sub"])
             tool = await mcp.get_tool(name)
             if tool is None:
-                raise Forbidden("Werkzeug gibt es nicht mehr")
+                raise Forbidden("Tool no longer exists")
             res: ToolResult = await tool.run(args)
             result = result_payload(res)
         except Exception as exc:  # noqa: BLE001
             err = error_text(exc)
             self.r.store.finish_approval(approval_id, error=err)
-            self.audit(a["requested_by"], name, args, FREIGABE, "fehlgeschlagen", f"freigegeben von {approver}: {err}")
+            self.audit(a["requested_by"], name, args, APPROVAL, "failed", f"approved by {approver}: {err}")
             return {"ok": False, "error": err}
         self.r.store.finish_approval(approval_id, result=result)
-        self.audit(a["requested_by"], name, args, FREIGABE, "ausgeführt", f"freigegeben von {approver}")
+        self.audit(a["requested_by"], name, args, APPROVAL, "executed", f"approved by {approver}")
         return {"ok": True}
 
     def deny_approval(self, approval_id: str, approver: str) -> bool:
         a = self.r.store.get_approval(approval_id)
         if a is None or not self.r.store.claim_approval(approval_id, approver, approve=False):
             return False
-        self.audit(a["requested_by"], a["tool"], json.loads(a["args"]), FREIGABE, "abgelehnt", f"von {approver}")
+        self.audit(a["requested_by"], a["tool"], json.loads(a["args"]), APPROVAL, "denied", f"by {approver}")
         return True
 
     def audit(self, actor: str, tool: str, args: dict, stage: str, outcome: str, detail: str = "") -> None:
@@ -353,18 +351,21 @@ class GuardMiddleware(Middleware):
             if spec is None:
                 continue
             stage = self.p.stage(tool.name)
-            if stage == AUS:
+            if stage == OFF:
                 continue
             ann = ToolAnnotations(
                 title=tool.annotations.title if tool.annotations else None,
                 read_only_hint=spec.read_only,
-                destructive_hint=(not spec.read_only) and stage in (RUECKFRAGE, FREIGABE),
+                destructive_hint=(not spec.read_only) and stage in (CONFIRM, APPROVAL),
                 idempotent_hint=spec.read_only,
                 open_world_hint=False,
             )
             desc = tool.description or ""
-            if stage == FREIGABE:
-                desc += "\n\nBraucht eine Freigabe: gibt einen Link zurück, den der Nutzer öffnen und freigeben muss; das Ergebnis danach mit freigabe_status holen."
+            if stage == APPROVAL:
+                desc += (
+                    "\n\nRequires approval: returns a link the user has to open and approve; "
+                    "fetch the result afterwards with approval_status."
+                )
             out.append(tool.model_copy(update={"annotations": ann, "description": desc}))
         return out
 
@@ -379,45 +380,45 @@ class GuardMiddleware(Middleware):
 
         spec = self.p.specs.get(name)
         stage = self.p.stage(name)
-        if spec is None or stage == AUS:
-            self.p.audit(caller.name, name, args, stage, "abgelehnt", "ausgeschaltet")
-            raise ToolError(f"Werkzeug {name} ist ausgeschaltet")
+        if spec is None or stage == OFF:
+            self.p.audit(caller.name, name, args, stage, "denied", "turned off")
+            raise ToolError(f"Tool {name} is turned off")
         try:
             args = self.p.validate(name, args)
         except Forbidden as exc:
-            self.p.audit(caller.name, name, dict(context.message.arguments or {}), stage, "abgelehnt", str(exc))
+            self.p.audit(caller.name, name, dict(context.message.arguments or {}), stage, "denied", str(exc))
             raise ToolError(str(exc)) from None
         if self.p.paused() and not spec.read_only:
-            self.p.audit(caller.name, name, args, stage, "abgelehnt", "pausiert")
-            raise ToolError("Der MCP ist pausiert: ändernde Werkzeuge sind gesperrt (Web-Oberfläche → Status)")
+            self.p.audit(caller.name, name, args, stage, "denied", "paused")
+            raise ToolError("The MCP server is paused: write tools are blocked (web UI → Status)")
 
         try:
             await self.p.check_protection(name, args, caller.sub)
             reason = None if spec.read_only else await self.p.escalation(name, args, caller.sub)
         except Forbidden as exc:
-            self.p.audit(caller.name, name, args, stage, "abgelehnt", str(exc))
+            self.p.audit(caller.name, name, args, stage, "denied", str(exc))
             raise ToolError(str(exc)) from None
         except PocketIDError as exc:
             raise ToolError(str(exc)) from None
 
-        if stage == FREIGABE or reason:
+        if stage == APPROVAL or reason:
             approval_id = r.store.create_approval(name, args, caller.name, caller.sub, r.cfg.approval_minutes)
-            link = f"{r.cfg.public_url}/freigaben/{approval_id}"
-            self.p.audit(caller.name, name, args, FREIGABE, "wartet", reason or "")
+            link = f"{r.cfg.public_url}/approvals/{approval_id}"
+            self.p.audit(caller.name, name, args, APPROVAL, "waiting", reason or "")
             text = (
-                f"Freigabe nötig{f' ({reason})' if reason else ''}. Bitte dem Nutzer diesen Link nennen: {link}\n"
-                f"Gültig {r.cfg.approval_minutes} Minuten. Danach freigabe_status mit id={approval_id} aufrufen."
+                f"Approval required{f' ({reason})' if reason else ''}. Please give the user this link: {link}\n"
+                f"Valid for {r.cfg.approval_minutes} minutes. Afterwards call approval_status with id={approval_id}."
             )
             return ToolResult(
                 content=[TextContent(type="text", text=text)],
-                structured_content={"freigabe": "ausstehend", "id": approval_id, "link": link, "grund": reason},
+                structured_content={"approval": "pending", "id": approval_id, "link": link, "reason": reason},
             )
 
         try:
             result = await call_next(context)
         except Exception as exc:
-            self.p.audit(caller.name, name, args, stage, "fehlgeschlagen", error_text(exc))
+            self.p.audit(caller.name, name, args, stage, "failed", error_text(exc))
             msg = error_text(exc)
             raise ToolError(msg) from None
-        self.p.audit(caller.name, name, args, stage, "ausgeführt")
+        self.p.audit(caller.name, name, args, stage, "executed")
         return result

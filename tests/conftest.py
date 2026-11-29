@@ -19,15 +19,15 @@ ADMINS = "g-admins"
 
 
 class FakePocketID:
-    """Kleiner In-Memory-Nachbau der benötigten Pocket-ID-Routen."""
+    """Small in-memory fake of the Pocket ID routes we need."""
 
     def __init__(self):
         self.groups = {
             ADMINS: {"id": ADMINS, "name": "admins", "friendlyName": "Admin", "customClaims": [], "users": [ALICE]},
-            "g-dateien": {"id": "g-dateien", "name": "dateien", "friendlyName": "Dateien", "customClaims": [], "users": []},
+            "g-files": {"id": "g-files", "name": "files", "friendlyName": "Files", "customClaims": [], "users": []},
         }
         self.users = {
-            ALICE: {"id": ALICE, "username": "alice", "email": "e@example.test", "emailVerified": True,
+            ALICE: {"id": ALICE, "username": "alice", "email": "a@example.test", "emailVerified": True,
                     "firstName": "E", "lastName": "", "displayName": "Alice", "isAdmin": True,
                     "disabled": False, "customClaims": [], "locale": None},
             "u-bob": {"id": "u-bob", "username": "bob", "email": None, "emailVerified": False, "firstName": "Bob",
@@ -92,7 +92,7 @@ class FakePocketID:
                 return ok(self._user_out(self.users[uid]))
             if method == "PUT":
                 self.users[uid].update(body)
-                return ok(self.users[uid] | {"userGroups": []})  # wie Pocket ID: ohne Gruppen
+                return ok(self.users[uid] | {"userGroups": []})  # like Pocket ID: without groups
             if method == "DELETE":
                 del self.users[uid]
                 return httpx.Response(204)
@@ -156,7 +156,7 @@ class FakePocketID:
             return ok({"id": "s2", "secret": "ANOTHERSECRET999"}, 201)
         if path == "/api-keys" and method == "GET":
             return ok(self._page([{"id": "k1", "name": "pocketid-mcp", "expiresAt": "2027-11-19T00:00:00Z"}]))
-        return ok({"error": f"unbekannt {method} {path}"}, 404)
+        return ok({"error": f"unknown {method} {path}"}, 404)
 
 
 @pytest.fixture
@@ -180,6 +180,7 @@ def cfg(tmp_path: Path) -> Config:
         protected_groups=["admins"],
         protected_users=[],
         data_dir=tmp_path,
+        trusted_callback_domains=["apps.example.com"],
     )
 
 

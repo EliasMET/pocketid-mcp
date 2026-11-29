@@ -3,25 +3,26 @@
 <h1>Status</h1>
 <div class="card">
 <table>
-  <tr><th>Pocket-ID-API</th><td>{% if api_ok %}<span class="ok">erreichbar</span>{% else %}<span class="bad">Fehler: {{ api_error }}</span>{% endif %}</td></tr>
-  <tr><th>API-Schlüssel</th><td>
-    {% if key %}„{{ key.name }}“, läuft ab {{ key.expiresAt[:10] }}
-      {% if days_left is not none %}(<span class="{% if days_left < 14 %}bad{% elif days_left < 45 %}warn{% else %}ok{% endif %}">noch {{ days_left }} Tage</span>){% endif %}
-      {% if key.lastUsedAt %}<br><span class="muted">zuletzt benutzt {{ key.lastUsedAt[:16].replace('T',' ') }}</span>{% endif %}
-    {% else %}<span class="warn">Kein Schlüssel mit dem Namen „{{ key_name }}“ gefunden – Ablaufdatum unbekannt.</span>{% endif %}
+  <tr><th>Pocket ID API</th><td>{% if api_ok %}<span class="ok">reachable</span>{% else %}<span class="bad">Error: {{ api_error }}</span>{% endif %}</td></tr>
+  <tr><th>API key</th><td>
+    {% if key %}“{{ key.name }}”, expires {{ key.expiresAt[:10] }}
+      {% if days_left is not none %}(<span class="{% if days_left < 14 %}bad{% elif days_left < 45 %}warn{% else %}ok{% endif %}">{{ days_left }} days left</span>){% endif %}
+      {% if key.lastUsedAt %}<br><span class="muted">last used {{ key.lastUsedAt[:16].replace('T',' ') }}</span>{% endif %}
+    {% else %}<span class="warn">No key named “{{ key_name }}” found – expiry unknown (set POCKETID_API_KEY_NAME).</span>{% endif %}
   </td></tr>
-  <tr><th>Erlaubte Gruppen</th><td>{{ cfg.allowed_groups|join(', ') }}</td></tr>
-  <tr><th>Geschützt</th><td>Client <code>{{ cfg.oidc_client_id[:8] }}…</code> (dieser MCP), Gruppen {{ cfg.protected_groups|join(', ') }}, eigenes Konto{% if cfg.protected_users %}, {{ cfg.protected_users|join(', ') }}{% endif %}</td></tr>
-  <tr><th>MCP-Adresse</th><td><code>{{ cfg.public_url }}/mcp</code></td></tr>
+  <tr><th>Allowed groups</th><td>{{ cfg.allowed_groups|join(', ') }}</td></tr>
+  <tr><th>Protected</th><td>Client <code>{{ cfg.oidc_client_id[:8] }}…</code> (this server), groups {{ cfg.protected_groups|join(', ') }}, your own account{% if cfg.protected_users %}, {{ cfg.protected_users|join(', ') }}{% endif %}</td></tr>
+  <tr><th>Trusted callback domains</th><td>{% if cfg.trusted_callback_domains %}{{ cfg.trusted_callback_domains|join(', ') }}{% else %}<span class="muted">none – every new client needs approval</span>{% endif %}</td></tr>
+  <tr><th>MCP endpoint</th><td><code>{{ cfg.public_url }}/mcp</code></td></tr>
 </table>
 </div>
 <form method="post" class="card row">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {% if paused %}
-  <span>Ändernde Werkzeuge sind <b>gesperrt</b>.</span><button class="primary" name="paused" value="0">Pause beenden</button>
+  <span>Write tools are <b>blocked</b>.</span><button class="primary" name="paused" value="0">Resume</button>
   {% else %}
-  <span>Notaus: alle ändernden Werkzeuge sofort sperren (lesen geht weiter).</span><button class="danger" name="paused" value="1">Pausieren</button>
+  <span>Kill switch: block all write tools immediately (reading keeps working).</span><button class="danger" name="paused" value="1">Pause</button>
   {% endif %}
 </form>
-<div class="card muted">Verbindung von Claude ganz trennen: in Pocket ID unter „Meine Apps“ den Zugriff für „Pocket-ID-MCP“ widerrufen.</div>
+<div class="card muted">To disconnect MCP clients completely, revoke this server's access under “My apps” in Pocket ID, or change <code>PIDMCP_SECRET</code>.</div>
 {% endblock %}
