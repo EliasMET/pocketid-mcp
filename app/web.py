@@ -1,4 +1,4 @@
-"""Kleine Web-Oberfläche: Freigaben, Stufen, Audit, Status. Login über Pocket ID."""
+"""Small web UI: approvals, stages, audit log, status. Sign-in via Pocket ID."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from .policy import Forbidden, Policy, caller_from_claims
-from .pocketid import PocketIDError
+from .pocketid import PocketIDError, q
 from .tools import STAGE_LABELS, STAGES
 
 TEMPLATES = Environment(
@@ -23,11 +23,11 @@ TEMPLATES = Environment(
     autoescape=select_autoescape(["html"]),
 )
 
-REAUTH_SECONDS = 300  # Freigeben nur mit frischer Passkey-Anmeldung
+REAUTH_SECONDS = 300  # approving requires a fresh passkey sign-in
 
 def build_csp(issuer: str) -> str:
-    """form-action muss den Anbieter erlauben: Safari prüft auch Weiterleitungen nach einem Formular
-    (Freigeben -> /login?reauth=1 -> Pocket ID)."""
+    """form-action must allow the provider: Safari also checks redirects after a form submission
+    (approve -> /login?reauth=1 -> Pocket ID)."""
     from urllib.parse import urlparse
 
     u = urlparse(issuer)
@@ -41,7 +41,7 @@ def build_csp(issuer: str) -> str:
 def _fmt_ts(ts: float | None) -> str:
     if not ts:
         return "–"
-    return datetime.fromtimestamp(ts).strftime("%d.%m.%Y %H:%M:%S")
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
 
 
 TEMPLATES.filters["ts"] = _fmt_ts
@@ -78,7 +78,7 @@ def register_web(mcp: Any, policy: Policy) -> None:
         resp.headers["Content-Security-Policy"] = csp
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["Referrer-Policy"] = "same-origin"
-        resp.headers["Cache-Control"] = "no-store, no-transform"  # Cloudflare soll kein Skript (WebMCP, Insights) einschleusen
+        resp.headers["Cache-Control"] = "no-store, no-transform"  # stop proxies (e.g. Cloudflare) from injecting scripts
         return resp
 
     def current_user(request: Request) -> dict | None:
@@ -100,11 +100,11 @@ def register_web(mcp: Any, policy: Policy) -> None:
     async def check_post(request: Request) -> dict:
         origin = request.headers.get("origin")
         if origin and origin.rstrip("/") != cfg.public_url:
-            raise Forbidden("Falsche Herkunft")
+            raise Forbidden("Wrong origin")
         form = await request.form()
         token = str(form.get("csrf", ""))
         if not token or not secrets.compare_digest(token, request.session.get("csrf", "")):
-            raise Forbidden("CSRF-Prüfung fehlgeschlagen")
+            raise Forbidden("CSRF check failed")
         return dict(form)
 
     # ------------------------------------------------------------------ login
@@ -118,7 +118,7 @@ def register_web(mcp: Any, policy: Policy) -> None:
         try:
             token = await oauth.pocketid.authorize_access_token(request)
         except OAuthError as exc:
-            return secure(HTMLResponse(f"Anmeldung fehlgeschlagen: {exc.error}", status_code=400))
+            return secure(HTMLResponse(f"Sign-in failed: {exc.error}", status_code=400))
         claims = dict(token.get("userinfo") or {})
         try:
             caller = caller_from_claims(claims, cfg.allowed_groups)
@@ -147,34 +147,34 @@ def register_web(mcp: Any, policy: Policy) -> None:
         request.session.clear()
         return secure(RedirectResponse("/", status_code=303))
 
-    # ------------------------------------------------------------------ seiten
+    # ------------------------------------------------------------------ pages
     @mcp.custom_route("/", methods=["GET"])
     async def index(request: Request) -> Response:
         if current_user(request) is None:
             return render(request, "login.html")
-        return RedirectResponse("/freigaben", status_code=303)
+        return RedirectResponse("/approvals", status_code=303)
 
-    @mcp.custom_route("/freigaben", methods=["GET"])
+    @mcp.custom_route("/approvals", methods=["GET"])
     async def approvals(request: Request) -> Response:
         if (resp := need_login(request)) is not None:
             return resp
         items = r.store.list_approvals()
         for a in items:
             a["args_obj"] = json.loads(a["args"])
-        return render(request, "freigaben.html", items=items, now=time.time())
+        return render(request, "approvals.html", items=items, now=time.time())
 
-    @mcp.custom_route("/freigaben/{approval_id}", methods=["GET"])
+    @mcp.custom_route("/approvals/{approval_id}", methods=["GET"])
     async def approval_detail(request: Request) -> Response:
         if (resp := need_login(request)) is not None:
             return resp
         a = r.store.get_approval(request.path_params["approval_id"])
         if a is None:
-            return render(request, "meldung.html", titel="Nicht gefunden", text="Diese Freigabe gibt es nicht.")
+            return render(request, "message.html", title="Not found", text="This approval does not exist.")
         args = json.loads(a["args"])
         target, target_error = await current_target(policy, a["tool"], args)
         return render(
             request,
-            "freigabe.html",
+            "approval.html",
             a=a,
             args=args,
             target=target,
@@ -184,7 +184,7 @@ def register_web(mcp: Any, policy: Policy) -> None:
             fresh=time.time() - float((current_user(request) or {}).get("auth_time") or 0) <= REAUTH_SECONDS,
         )
 
-    @mcp.custom_route("/freigaben/{approval_id}", methods=["POST"])
+    @mcp.custom_route("/approvals/{approval_id}", methods=["POST"])
     async def approval_decide(request: Request) -> Response:
         if (resp := need_login(request)) is not None:
             return resp
@@ -192,23 +192,23 @@ def register_web(mcp: Any, policy: Policy) -> None:
         try:
             form = await check_post(request)
         except Forbidden as exc:
-            return render(request, "meldung.html", titel="Abgelehnt", text=str(exc))
+            return render(request, "message.html", title="Rejected", text=str(exc))
         user = current_user(request) or {}
         if form.get("action") == "approve":
             if time.time() - float(user.get("auth_time") or 0) > REAUTH_SECONDS:
-                request.session["next"] = f"/freigaben/{approval_id}"
+                request.session["next"] = f"/approvals/{approval_id}"
                 return RedirectResponse("/login?reauth=1", status_code=303)
             try:
                 res = await policy.execute_approval(mcp, approval_id, user.get("name", "?"))
             except Forbidden as exc:
-                return render(request, "meldung.html", titel="Nicht möglich", text=str(exc))
+                return render(request, "message.html", title="Not possible", text=str(exc))
             if not res["ok"]:
-                return render(request, "meldung.html", titel="Fehlgeschlagen", text=res["error"])
+                return render(request, "message.html", title="Failed", text=res["error"])
         else:
             policy.deny_approval(approval_id, user.get("name", "?"))
-        return RedirectResponse(f"/freigaben/{approval_id}", status_code=303)
+        return RedirectResponse(f"/approvals/{approval_id}", status_code=303)
 
-    @mcp.custom_route("/werkzeuge", methods=["GET"])
+    @mcp.custom_route("/tools", methods=["GET"])
     async def tools_page(request: Request) -> Response:
         if (resp := need_login(request)) is not None:
             return resp
@@ -223,16 +223,16 @@ def register_web(mcp: Any, policy: Policy) -> None:
                     "doc": (spec.fn.__doc__ or "").strip().split("\n")[0],
                 }
             )
-        return render(request, "werkzeuge.html", areas=areas, stages=STAGES, labels=STAGE_LABELS)
+        return render(request, "tools.html", areas=areas, stages=STAGES, labels=STAGE_LABELS)
 
-    @mcp.custom_route("/werkzeuge", methods=["POST"])
+    @mcp.custom_route("/tools", methods=["POST"])
     async def tools_save(request: Request) -> Response:
         if (resp := need_login(request)) is not None:
             return resp
         try:
             form = await check_post(request)
         except Forbidden as exc:
-            return render(request, "meldung.html", titel="Abgelehnt", text=str(exc))
+            return render(request, "message.html", title="Rejected", text=str(exc))
         user = (current_user(request) or {}).get("name", "?")
         for spec in policy.specs.values():
             if spec.fixed:
@@ -244,8 +244,8 @@ def register_web(mcp: Any, policy: Policy) -> None:
             if new == old:
                 continue
             r.store.set_stage(spec.name, None if new == spec.default_stage else new, user)
-            policy.audit(user, "stufe_geaendert", {"werkzeug": spec.name, "von": old, "nach": new}, "-", "ausgeführt")
-        return RedirectResponse("/werkzeuge", status_code=303)
+            policy.audit(user, "stage_changed", {"tool": spec.name, "from": old, "to": new}, "-", "executed")
+        return RedirectResponse("/tools", status_code=303)
 
     @mcp.custom_route("/audit", methods=["GET"])
     async def audit_page(request: Request) -> Response:
@@ -288,11 +288,11 @@ def register_web(mcp: Any, policy: Policy) -> None:
         try:
             form = await check_post(request)
         except Forbidden as exc:
-            return render(request, "meldung.html", titel="Abgelehnt", text=str(exc))
+            return render(request, "message.html", title="Rejected", text=str(exc))
         user = (current_user(request) or {}).get("name", "?")
         paused = "1" if form.get("paused") == "1" else "0"
         r.store.set_setting("paused", paused)
-        policy.audit(user, "pause", {"pausiert": paused == "1"}, "-", "ausgeführt")
+        policy.audit(user, "pause", {"paused": paused == "1"}, "-", "executed")
         return RedirectResponse("/status", status_code=303)
 
     # ------------------------------------------------------------------ health
@@ -305,26 +305,26 @@ def register_web(mcp: Any, policy: Policy) -> None:
             except PocketIDError:
                 health_cache["ok"] = False
             health_cache["ts"] = time.time()
-        return JSONResponse({"ok": True, "pocketid_api": "ok" if health_cache["ok"] else "fehler"})
+        return JSONResponse({"ok": True, "pocketid_api": "ok" if health_cache["ok"] else "error"})
 
 
 async def current_target(policy: Policy, tool: str, args: dict) -> tuple[Any, str]:
-    """Aktueller Stand des Ziels für die Freigabe-Seite."""
+    """Current state of the target for the approval page."""
     r = policy.r
     try:
         if "client_id" in args and tool != "create_client":
-            c = await r.api.get(f"/oidc/clients/{args['client_id']}")
+            c = await r.api.get(f"/oidc/clients/{q(args['client_id'])}")
             c.pop("credentials", None)
             return c, ""
         if "user_id" in args:
             uid = await r.resolve_user_id(args["user_id"])
-            u = await r.api.get(f"/users/{uid}")
+            u = await r.api.get(f"/users/{q(uid)}")
             return {k: u.get(k) for k in ("id", "username", "displayName", "email", "isAdmin", "disabled")} | {
                 "groups": [g["name"] for g in u.get("userGroups") or []]
             }, ""
         if "group_id" in args:
             gid = (await r.resolve_group_ids([args["group_id"]]))[0]
-            g = await r.api.get(f"/user-groups/{gid}")
+            g = await r.api.get(f"/user-groups/{q(gid)}")
             return {
                 "id": g["id"],
                 "name": g["name"],

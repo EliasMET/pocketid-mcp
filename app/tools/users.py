@@ -1,4 +1,4 @@
-"""Werkzeuge für Benutzer."""
+"""Tools for users."""
 
 from __future__ import annotations
 
@@ -8,9 +8,9 @@ from pydantic import Field
 
 from ..pocketid import q
 from ..runtime import rt
-from . import FREI, FREIGABE, RUECKFRAGE, spec
+from . import ALLOW, APPROVAL, CONFIRM, spec
 
-A = "Benutzer"
+A = "Users"
 
 
 def _summary(u: dict) -> dict:
@@ -40,26 +40,26 @@ def _update_body(u: dict) -> dict:
     }
 
 
-@spec(A, read_only=True, stage=FREI)
+@spec(A, read_only=True, stage=ALLOW)
 async def list_users(
-    search: Annotated[str | None, Field(description="Optionaler Suchbegriff (Name, E-Mail)")] = None,
+    search: Annotated[str | None, Field(description="Optional search term (name, email)")] = None,
 ) -> dict:
-    """Listet Benutzer in Pocket ID mit Gruppen, Admin- und Sperrstatus."""
+    """Lists users in Pocket ID with their groups, admin and disabled status."""
     items = await rt().api.list_all("/users", search=search)
     return {"users": [_summary(u) for u in items], "count": len(items)}
 
 
-@spec(A, read_only=True, stage=FREI)
-async def get_user(user_id: Annotated[str, Field(description="Benutzer-ID oder Benutzername")]) -> dict:
-    """Zeigt einen Benutzer mit allen Feldern, Gruppen und eigenen Claims."""
+@spec(A, read_only=True, stage=ALLOW)
+async def get_user(user_id: Annotated[str, Field(description="User ID or username")]) -> dict:
+    """Shows a user with all fields, groups and custom claims."""
     r = rt()
     uid = await r.resolve_user_id(user_id)
     return await r.api.get(f"/users/{q(uid)}")
 
 
-@spec(A, read_only=True, stage=FREI)
-async def list_user_passkeys(user_id: Annotated[str, Field(description="Benutzer-ID oder Benutzername")]) -> dict:
-    """Listet die Passkeys eines Benutzers (Name, Anlagedatum, Backup-Status)."""
+@spec(A, read_only=True, stage=ALLOW)
+async def list_user_passkeys(user_id: Annotated[str, Field(description="User ID or username")]) -> dict:
+    """Lists a user's passkeys (name, creation date, backup status)."""
     r = rt()
     uid = await r.resolve_user_id(user_id)
     creds = await r.api.get(f"/users/{q(uid)}/webauthn-credentials")
@@ -72,7 +72,7 @@ async def list_user_passkeys(user_id: Annotated[str, Field(description="Benutzer
     }
 
 
-@spec(A, read_only=False, stage=RUECKFRAGE)
+@spec(A, read_only=False, stage=CONFIRM)
 async def create_user(
     username: Annotated[str, Field(max_length=50)],
     first_name: str = "",
@@ -80,12 +80,12 @@ async def create_user(
     display_name: str = "",
     email: str | None = None,
     email_verified: bool = False,
-    groups: Annotated[list[str], Field(description="Gruppen (Name oder ID)")] = [],
-    is_admin: Annotated[bool, Field(description="Pocket-ID-Administrator (braucht immer Freigabe)")] = False,
+    groups: Annotated[list[str], Field(description="Groups (name or ID)")] = [],
+    is_admin: Annotated[bool, Field(description="Pocket ID administrator (always requires approval)")] = False,
     locale: str | None = None,
 ) -> dict:
-    """Legt einen Benutzer an. Er hat danach noch keinen Passkey – dafür create_one_time_login nutzen.
-    Admin-Rechte oder geschützte Gruppen brauchen immer eine Freigabe."""
+    """Creates a user. The user has no passkey yet – use create_one_time_login for that.
+    Admin rights or protected groups always require approval."""
     r = rt()
     body: dict[str, Any] = {
         "username": username,
@@ -103,9 +103,9 @@ async def create_user(
     return _summary(created)
 
 
-@spec(A, read_only=False, stage=RUECKFRAGE, target="user_id")
+@spec(A, read_only=False, stage=CONFIRM, target="user_id")
 async def update_user(
-    user_id: Annotated[str, Field(description="Benutzer-ID oder Benutzername")],
+    user_id: Annotated[str, Field(description="User ID or username")],
     username: str | None = None,
     first_name: str | None = None,
     last_name: str | None = None,
@@ -116,8 +116,8 @@ async def update_user(
     disabled: bool | None = None,
     locale: str | None = None,
 ) -> dict:
-    """Ändert Felder eines Benutzers. Nur angegebene Felder werden geändert. Sperren (disabled=true) und
-    Admin-Rechte brauchen immer eine Freigabe."""
+    """Changes fields of a user. Only the given fields are changed. Disabling (disabled=true) and admin
+    rights always require approval."""
     r = rt()
     uid = await r.resolve_user_id(user_id)
     current = await r.api.get(f"/users/{q(uid)}")
@@ -136,25 +136,25 @@ async def update_user(
         if val is not None:
             body[key] = val
     await r.api.put(f"/users/{q(uid)}", json=body)
-    # Die PUT-Antwort enthält keine Gruppen – vollständigen Stand neu lesen
+    # The PUT response has no groups – read the full state again
     return _summary(await r.api.get(f"/users/{q(uid)}"))
 
 
-@spec(A, read_only=False, stage=FREIGABE, target="user_id")
-async def delete_user(user_id: Annotated[str, Field(description="Benutzer-ID oder Benutzername")]) -> dict:
-    """Löscht einen Benutzer endgültig samt Passkeys."""
+@spec(A, read_only=False, stage=APPROVAL, target="user_id")
+async def delete_user(user_id: Annotated[str, Field(description="User ID or username")]) -> dict:
+    """Permanently deletes a user including their passkeys."""
     r = rt()
     uid = await r.resolve_user_id(user_id)
     await r.api.delete(f"/users/{q(uid)}")
     return {"ok": True, "deleted": uid}
 
 
-@spec(A, read_only=False, stage=FREIGABE, target="user_id")
+@spec(A, read_only=False, stage=APPROVAL, target="user_id")
 async def set_user_groups(
-    user_id: Annotated[str, Field(description="Benutzer-ID oder Benutzername")],
-    groups: Annotated[list[str], Field(description="Vollständige neue Gruppenliste (Name oder ID)")],
+    user_id: Annotated[str, Field(description="User ID or username")],
+    groups: Annotated[list[str], Field(description="Complete new list of groups (name or ID)")],
 ) -> dict:
-    """Setzt die Gruppen eines Benutzers (ersetzt die bisherige Liste)."""
+    """Sets a user's groups (replaces the current list)."""
     r = rt()
     uid = await r.resolve_user_id(user_id)
     ids = await r.resolve_group_ids(groups)
@@ -163,12 +163,12 @@ async def set_user_groups(
     return _summary(await r.api.get(f"/users/{q(uid)}"))
 
 
-@spec(A, read_only=False, stage=FREIGABE, target="user_id")
+@spec(A, read_only=False, stage=APPROVAL, target="user_id")
 async def create_one_time_login(
-    user_id: Annotated[str, Field(description="Benutzer-ID oder Benutzername")],
-    minutes: Annotated[int, Field(ge=1, le=1440, description="Gültigkeit in Minuten")] = 15,
+    user_id: Annotated[str, Field(description="User ID or username")],
+    minutes: Annotated[int, Field(ge=1, le=1440, description="Validity in minutes")] = 15,
 ) -> dict:
-    """Erzeugt einen Einmal-Login-Link (z. B. damit ein neuer Benutzer seinen ersten Passkey anlegt)."""
+    """Creates a one-time login link (e.g. so a new user can register their first passkey)."""
     r = rt()
     uid = await r.resolve_user_id(user_id)
     res = await r.api.post(f"/users/{q(uid)}/one-time-access-token", json={"ttl": f"{minutes}m"})
@@ -176,17 +176,17 @@ async def create_one_time_login(
     return {
         "user_id": uid,
         "link": f"{r.cfg.pocketid_public_url}/lc/{token}",
-        "gueltig_minuten": minutes,
-        "hinweis": "Link nur an die betroffene Person geben, er meldet sie ohne Passkey an.",
+        "valid_minutes": minutes,
+        "note": "Only give the link to the person concerned – it signs them in without a passkey.",
     }
 
 
-@spec(A, read_only=False, stage=FREIGABE, target="user_id")
+@spec(A, read_only=False, stage=APPROVAL, target="user_id")
 async def delete_user_passkey(
-    user_id: Annotated[str, Field(description="Benutzer-ID oder Benutzername")],
-    passkey_id: Annotated[str, Field(description="ID aus list_user_passkeys")],
+    user_id: Annotated[str, Field(description="User ID or username")],
+    passkey_id: Annotated[str, Field(description="ID from list_user_passkeys")],
 ) -> dict:
-    """Entfernt einen Passkey eines Benutzers."""
+    """Removes a passkey of a user."""
     r = rt()
     uid = await r.resolve_user_id(user_id)
     await r.api.delete(f"/users/{q(uid)}/webauthn-credentials/{q(passkey_id)}")

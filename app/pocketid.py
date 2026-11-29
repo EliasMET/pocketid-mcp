@@ -1,4 +1,4 @@
-"""Dünner Client für die Pocket-ID-Admin-API (X-API-Key)."""
+"""Thin client for the Pocket ID admin API (X-API-Key)."""
 
 from __future__ import annotations
 
@@ -7,20 +7,22 @@ from urllib.parse import quote
 
 import httpx
 
-USER_AGENT = "pocketid-mcp/1.0"
+from . import __version__
+
+USER_AGENT = f"pocketid-mcp/{__version__}"
 
 
 def q(segment: str) -> str:
-    """Ein Pfadsegment sicher einsetzen (kein /, ?, #, .. möglich)."""
+    """Insert a path segment safely (no /, ?, #, .. possible)."""
     seg = quote(str(segment), safe="")
     if seg in ("", ".", ".."):
-        raise ValueError("ungültige ID")
+        raise ValueError("invalid ID")
     return seg
 
 
 class PocketIDError(Exception):
     def __init__(self, status: int, message: str):
-        super().__init__(f"Pocket ID antwortet {status}: {message}")
+        super().__init__(f"Pocket ID responded {status}: {message}")
         self.status = status
         self.message = message
 
@@ -42,7 +44,7 @@ class PocketID:
         try:
             resp = await self._client.request(method, path, **kwargs)
         except httpx.HTTPError as exc:
-            raise PocketIDError(0, f"nicht erreichbar ({type(exc).__name__})") from exc
+            raise PocketIDError(0, f"unreachable ({type(exc).__name__})") from exc
         if resp.status_code >= 400:
             try:
                 body = resp.json()
@@ -70,7 +72,7 @@ class PocketID:
         return await self.request("DELETE", path)
 
     async def list_all(self, path: str, search: str | None = None, limit: int = 100) -> list[dict]:
-        """Holt alle Seiten einer paginierten Liste (höchstens 10 Seiten)."""
+        """Fetches all pages of a paginated list (at most 10 pages)."""
         items: list[dict] = []
         page = 1
         while page <= 10:

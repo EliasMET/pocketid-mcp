@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Approval: <code>{{ a.tool }}</code></h1>
+<div class="card">
+  <p>{% if spec %}{{ (spec.fn.__doc__ or '').strip() }}{% endif %}</p>
+  <table>
+    <tr><th>Requested by</th><td>{{ a.requested_by }} at {{ a.created_at|ts }}</td></tr>
+    <tr><th>Status</th><td>{{ a.status }}{% if a.status == 'pending' %} · expires at {{ a.expires_at|ts }}{% endif %}</td></tr>
+    {% if a.decided_by %}<tr><th>Decided</th><td>{{ a.decided_by }} at {{ a.decided_at|ts }}</td></tr>{% endif %}
+    {% if a.error %}<tr><th>Error</th><td class="bad">{{ a.error }}</td></tr>{% endif %}
+  </table>
+</div>
+<div class="card"><h2>Arguments</h2><pre>{{ args|pretty }}</pre></div>
+{% if target or target_error %}
+<div class="card"><h2>Current state of the target</h2>
+{% if target_error %}<p class="bad">{{ target_error }}</p>{% else %}<pre>{{ target|pretty }}</pre>{% endif %}
+</div>
+{% endif %}
+{% if a.status == 'pending' %}
+<form method="post" class="card row">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="primary" name="action" value="approve">{% if fresh %}Approve and run{% else %}Confirm with passkey and approve{% endif %}</button>
+  <button class="danger" name="action" value="deny">Deny</button>
+</form>
+{% if not fresh %}<p class="muted">Approving requires a fresh passkey sign-in (at most 5 minutes old). You will be sent back here afterwards – click once more.</p>{% endif %}
+{% elif a.status == 'done' %}
+<div class="card"><p class="ok">Done. The MCP client fetches the result with <code>approval_status</code>{% if a.fetched %} (already fetched){% endif %}.</p></div>
+{% endif %}
+{% endblock %}

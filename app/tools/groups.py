@@ -1,4 +1,4 @@
-"""Werkzeuge für Gruppen und eigene Claims."""
+"""Tools for groups and custom claims."""
 
 from __future__ import annotations
 
@@ -8,18 +8,18 @@ from pydantic import Field
 
 from ..pocketid import q
 from ..runtime import rt
-from . import FREI, FREIGABE, RUECKFRAGE, spec
+from . import ALLOW, APPROVAL, CONFIRM, spec
 
-A = "Gruppen & Claims"
+A = "Groups & claims"
 
 
 async def _gid(group: str) -> str:
     return (await rt().resolve_group_ids([group]))[0]
 
 
-@spec(A, read_only=True, stage=FREI)
+@spec(A, read_only=True, stage=ALLOW)
 async def list_groups(search: str | None = None) -> dict:
-    """Listet alle Benutzergruppen (ID, Name, Anzeigename, Anzahl Mitglieder)."""
+    """Lists all user groups (ID, name, friendly name, member count)."""
     items = await rt().api.list_all("/user-groups", search=search)
     return {
         "groups": [
@@ -29,9 +29,9 @@ async def list_groups(search: str | None = None) -> dict:
     }
 
 
-@spec(A, read_only=True, stage=FREI)
-async def get_group(group_id: Annotated[str, Field(description="Gruppen-ID oder -Name")]) -> dict:
-    """Zeigt eine Gruppe mit Mitgliedern, erlaubten Clients und eigenen Claims."""
+@spec(A, read_only=True, stage=ALLOW)
+async def get_group(group_id: Annotated[str, Field(description="Group ID or name")]) -> dict:
+    """Shows a group with its members, allowed clients and custom claims."""
     g = await rt().api.get(f"/user-groups/{q(await _gid(group_id))}")
     return {
         "id": g["id"],
@@ -43,12 +43,12 @@ async def get_group(group_id: Annotated[str, Field(description="Gruppen-ID oder 
     }
 
 
-@spec(A, read_only=True, stage=FREI)
+@spec(A, read_only=True, stage=ALLOW)
 async def get_custom_claims(
     target: Literal["user", "group"],
-    target_id: Annotated[str, Field(description="Benutzer bzw. Gruppe (ID oder Name)")],
+    target_id: Annotated[str, Field(description="User or group (ID or name)")],
 ) -> dict:
-    """Zeigt die eigenen Claims eines Benutzers oder einer Gruppe."""
+    """Shows the custom claims of a user or group."""
     r = rt()
     if target == "user":
         uid = await r.resolve_user_id(target_id)
@@ -58,25 +58,25 @@ async def get_custom_claims(
     return {"target": target, "id": obj["id"], "customClaims": obj.get("customClaims") or []}
 
 
-@spec(A, read_only=False, stage=RUECKFRAGE)
+@spec(A, read_only=False, stage=CONFIRM)
 async def create_group(
-    name: Annotated[str, Field(min_length=2, max_length=255, description="Technischer Name (steht im groups-Claim)")],
-    friendly_name: Annotated[str, Field(min_length=2, max_length=50, description="Anzeigename")],
+    name: Annotated[str, Field(min_length=2, max_length=255, description="Technical name (appears in the groups claim)")],
+    friendly_name: Annotated[str, Field(min_length=2, max_length=50, description="Display name")],
 ) -> dict:
-    """Legt eine neue Benutzergruppe an."""
+    """Creates a new user group."""
     r = rt()
     g = await r.api.post("/user-groups", json={"name": name, "friendlyName": friendly_name})
     r.invalidate_groups()
     return {k: g.get(k) for k in ("id", "name", "friendlyName")}
 
 
-@spec(A, read_only=False, stage=RUECKFRAGE, target="group_id")
+@spec(A, read_only=False, stage=CONFIRM, target="group_id")
 async def update_group(
-    group_id: Annotated[str, Field(description="Gruppen-ID oder -Name")],
+    group_id: Annotated[str, Field(description="Group ID or name")],
     name: str | None = None,
     friendly_name: str | None = None,
 ) -> dict:
-    """Benennt eine Gruppe um (technischer Name und/oder Anzeigename)."""
+    """Renames a group (technical name and/or display name)."""
     r = rt()
     gid = await _gid(group_id)
     current = await r.api.get(f"/user-groups/{q(gid)}")
@@ -86,13 +86,13 @@ async def update_group(
     return {k: g.get(k) for k in ("id", "name", "friendlyName")}
 
 
-@spec(A, read_only=False, stage=RUECKFRAGE)
+@spec(A, read_only=False, stage=CONFIRM)
 async def set_custom_claims(
     target: Literal["user", "group"],
-    target_id: Annotated[str, Field(description="Benutzer bzw. Gruppe (ID oder Name)")],
-    claims: Annotated[dict[str, str], Field(description="Vollständige neue Claim-Liste {schlüssel: wert}")],
+    target_id: Annotated[str, Field(description="User or group (ID or name)")],
+    claims: Annotated[dict[str, str], Field(description="Complete new claim list {key: value}")],
 ) -> dict:
-    """Setzt die eigenen Claims eines Benutzers oder einer Gruppe (ersetzt die bisherigen)."""
+    """Sets the custom claims of a user or group (replaces the current ones)."""
     r = rt()
     body = [{"key": k, "value": v} for k, v in claims.items()]
     if target == "user":
@@ -104,9 +104,9 @@ async def set_custom_claims(
     return {"target": target, "id": tid, "customClaims": res}
 
 
-@spec(A, read_only=False, stage=FREIGABE, target="group_id")
-async def delete_group(group_id: Annotated[str, Field(description="Gruppen-ID oder -Name")]) -> dict:
-    """Löscht eine Gruppe. Clients, die nur diese Gruppe erlauben, sperren danach alle aus."""
+@spec(A, read_only=False, stage=APPROVAL, target="group_id")
+async def delete_group(group_id: Annotated[str, Field(description="Group ID or name")]) -> dict:
+    """Deletes a group. Clients that only allow this group lock everyone out afterwards."""
     r = rt()
     gid = await _gid(group_id)
     await r.api.delete(f"/user-groups/{q(gid)}")
@@ -114,12 +114,12 @@ async def delete_group(group_id: Annotated[str, Field(description="Gruppen-ID od
     return {"ok": True, "deleted": gid}
 
 
-@spec(A, read_only=False, stage=FREIGABE, target="group_id")
+@spec(A, read_only=False, stage=APPROVAL, target="group_id")
 async def set_group_members(
-    group_id: Annotated[str, Field(description="Gruppen-ID oder -Name")],
-    users: Annotated[list[str], Field(description="Vollständige neue Mitgliederliste (Benutzer-ID oder -name)")],
+    group_id: Annotated[str, Field(description="Group ID or name")],
+    users: Annotated[list[str], Field(description="Complete new member list (user ID or username)")],
 ) -> dict:
-    """Setzt die Mitglieder einer Gruppe (ersetzt die bisherige Liste)."""
+    """Sets the members of a group (replaces the current list)."""
     r = rt()
     gid = await _gid(group_id)
     ids = [await r.resolve_user_id(u) for u in users]
@@ -128,12 +128,12 @@ async def set_group_members(
     return {"ok": True, "group_id": gid, "members": users}
 
 
-@spec(A, read_only=False, stage=FREIGABE, target="group_id")
+@spec(A, read_only=False, stage=APPROVAL, target="group_id")
 async def set_group_allowed_clients(
-    group_id: Annotated[str, Field(description="Gruppen-ID oder -Name")],
-    client_ids: Annotated[list[str], Field(description="Vollständige Liste der Client-IDs, bei denen die Gruppe erlaubt ist")],
+    group_id: Annotated[str, Field(description="Group ID or name")],
+    client_ids: Annotated[list[str], Field(description="Complete list of client IDs the group is allowed for")],
 ) -> dict:
-    """Legt fest, bei welchen OIDC-Clients diese Gruppe erlaubt ist (ersetzt die bisherige Liste)."""
+    """Sets which OIDC clients this group is allowed for (replaces the current list)."""
     r = rt()
     gid = await _gid(group_id)
     await r.api.put(f"/user-groups/{q(gid)}/allowed-oidc-clients", json={"oidcClientIds": client_ids})
