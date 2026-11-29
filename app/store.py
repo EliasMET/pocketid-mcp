@@ -1,4 +1,4 @@
-"""SQLite-Speicher für Stufen, Freigaben, Audit und Schalter."""
+"""SQLite storage for stages, approvals, audit log and settings."""
 
 from __future__ import annotations
 
@@ -25,10 +25,10 @@ CREATE TABLE IF NOT EXISTS approvals (
     requested_sub TEXT NOT NULL,
     created_at REAL NOT NULL,
     expires_at REAL NOT NULL,
-    status TEXT NOT NULL,          -- ausstehend, abgelehnt, verfallen, erledigt, fehlgeschlagen
+    status TEXT NOT NULL,          -- pending, running, denied, expired, withdrawn, done, failed
     decided_by TEXT,
     decided_at REAL,
-    result TEXT,                   -- wird nach dem Abholen geleert
+    result TEXT,                   -- cleared once fetched
     error TEXT,
     fetched INTEGER NOT NULL DEFAULT 0
 );
@@ -55,7 +55,26 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 """
 
-# Schlüssel, deren Werte nie ins Audit-Log dürfen
+# Keys whose values must never end up in the audit log
+SCHEMA_VERSION = 1
+LEGACY_STAGES = {"frei": "allow", "rueckfrage": "confirm", "freigabe": "approval", "aus": "off"}
+LEGACY_STATUS = {
+    "ausstehend": "pending",
+    "wird ausgeführt": "running",
+    "abgelehnt": "denied",
+    "verfallen": "expired",
+    "zurückgezogen": "withdrawn",
+    "erledigt": "done",
+    "fehlgeschlagen": "failed",
+}
+LEGACY_OUTCOMES = {"ausgeführt": "executed", "abgelehnt": "denied", "fehlgeschlagen": "failed", "wartet": "waiting"}
+LEGACY_TOOLS = {
+    "freigabe_status": "approval_status",
+    "freigabe_zurueckziehen": "withdraw_approval",
+    "meine_freigaben": "list_my_approvals",
+    "stufe_geaendert": "stage_changed",
+}
+
 SECRET_KEYS = {"secret", "token", "link", "client_secret", "createdsecret", "password"}
 
 
@@ -77,16 +96,45 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(SCHEMA)
+        self._migrate()
         try:
             path.chmod(0o600)
         except OSError:
             pass
 
+    def _migrate(self) -> None:
+        """Schema version 1: German stage/status/tool names from 1.0 renamed to English."""
+        version = self._db.execute("PRAGMA user_version").fetchone()[0]
+        if version >= SCHEMA_VERSION:
+            return
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                for table, column, mapping in (
+                    ("stages", "stage", LEGACY_STAGES),
+                    ("audit", "stage", LEGACY_STAGES),
+                    ("approvals", "status", LEGACY_STATUS),
+                    ("audit", "outcome", LEGACY_OUTCOMES),
+                    ("audit", "tool", LEGACY_TOOLS),
+                    ("approvals", "tool", LEGACY_TOOLS),
+                    ("stages", "tool", LEGACY_TOOLS),
+                ):
+                    for old, new in mapping.items():
+                        self._db.execute(f"UPDATE {table} SET {column}=? WHERE {column}=?", (new, old))
+                self._db.execute(
+                    "UPDATE approvals SET decided_by='withdrawn (client)' WHERE decided_by='zurückgezogen (Claude)'"
+                )
+                self._db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
+            self._db.execute("COMMIT")
+
     def _q(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
         with self._lock:
             return self._db.execute(sql, args).fetchall()
 
-    # --- Schalter -------------------------------------------------------
+    # --- Settings -------------------------------------------------------
     def get_setting(self, key: str, default: str = "") -> str:
         rows = self._q("SELECT value FROM settings WHERE key=?", (key,))
         return rows[0]["value"] if rows else default
@@ -97,7 +145,7 @@ class Store:
             (key, value),
         )
 
-    # --- Web-Sitzungen (serverseitig, damit Abmelden sofort wirkt) -----
+    # --- Web sessions (server-side, so signing out takes effect at once)
     def create_session(self, sub: str, name: str, auth_time: float, max_hours: int) -> str:
         sid = secrets.token_urlsafe(24)
         now = time.time()
@@ -115,7 +163,7 @@ class Store:
     def delete_session(self, sid: str) -> None:
         self._q("DELETE FROM sessions WHERE sid=?", (sid,))
 
-    # --- Stufen ---------------------------------------------------------
+    # --- Stages ---------------------------------------------------------
     def stage_overrides(self) -> dict[str, str]:
         return {r["tool"]: r["stage"] for r in self._q("SELECT tool, stage FROM stages")}
 
@@ -130,23 +178,23 @@ class Store:
                 (tool, stage, actor, time.time()),
             )
 
-    # --- Freigaben ------------------------------------------------------
+    # --- Approvals -----------------------------------------------------
     def create_approval(self, tool: str, args: dict, actor: str, sub: str, minutes: int) -> str:
         approval_id = secrets.token_urlsafe(12)
         now = time.time()
         self._q(
             "INSERT INTO approvals(id,tool,args,requested_by,requested_sub,created_at,expires_at,status) "
-            "VALUES(?,?,?,?,?,?,?,'ausstehend')",
+            "VALUES(?,?,?,?,?,?,?,'pending')",
             (approval_id, tool, json.dumps(args, ensure_ascii=False), actor, sub, now, now + minutes * 60),
         )
         return approval_id
 
     def expire_approvals(self) -> None:
         self._q(
-            "UPDATE approvals SET status='verfallen' WHERE status='ausstehend' AND expires_at < ?",
+            "UPDATE approvals SET status='expired' WHERE status='pending' AND expires_at < ?",
             (time.time(),),
         )
-        # Ergebnisse (können Secrets enthalten) spätestens nach einem Tag löschen
+        # Delete results (may contain secrets) after one day at the latest
         self._q("UPDATE approvals SET result=NULL WHERE result IS NOT NULL AND created_at < ?", (time.time() - 86400,))
 
     def get_approval(self, approval_id: str) -> dict | None:
@@ -155,23 +203,23 @@ class Store:
         return dict(rows[0]) if rows else None
 
     def claim_approval(self, approval_id: str, decided_by: str, approve: bool) -> bool:
-        """Setzt eine ausstehende Freigabe atomar um. False, wenn sie nicht (mehr) aussteht."""
+        """Atomically moves a pending approval on. False if it is not (or no longer) pending."""
         self.expire_approvals()
-        status = "wird ausgeführt" if approve else "abgelehnt"
+        status = "running" if approve else "denied"
         with self._lock:
             cur = self._db.execute(
-                "UPDATE approvals SET status=?, decided_by=?, decided_at=? WHERE id=? AND status='ausstehend'",
+                "UPDATE approvals SET status=?, decided_by=?, decided_at=? WHERE id=? AND status='pending'",
                 (status, decided_by, time.time(), approval_id),
             )
             return cur.rowcount == 1
 
     def withdraw_approval(self, approval_id: str, sub: str) -> bool:
-        """Eigene, noch ausstehende Freigabe zurückziehen (atomar)."""
+        """Withdraw one's own pending approval (atomic)."""
         self.expire_approvals()
         with self._lock:
             cur = self._db.execute(
-                "UPDATE approvals SET status='zurückgezogen', decided_by='zurückgezogen (Claude)', decided_at=? "
-                "WHERE id=? AND requested_sub=? AND status='ausstehend'",
+                "UPDATE approvals SET status='withdrawn', decided_by='withdrawn (client)', decided_at=? "
+                "WHERE id=? AND requested_sub=? AND status='pending'",
                 (time.time(), approval_id, sub),
             )
             return cur.rowcount == 1
@@ -182,7 +230,7 @@ class Store:
             dict(r)
             for r in self._q(
                 "SELECT id,tool,args,created_at,expires_at,status FROM approvals WHERE requested_sub=? "
-                "ORDER BY (status='ausstehend') DESC, created_at DESC LIMIT ?",
+                "ORDER BY (status='pending') DESC, created_at DESC LIMIT ?",
                 (sub, limit),
             )
         ]
@@ -191,7 +239,7 @@ class Store:
         self._q(
             "UPDATE approvals SET status=?, result=?, error=? WHERE id=?",
             (
-                "fehlgeschlagen" if error else "erledigt",
+                "failed" if error else "done",
                 None if error else json.dumps(result, ensure_ascii=False),
                 error,
                 approval_id,
@@ -207,14 +255,14 @@ class Store:
             dict(r)
             for r in self._q(
                 "SELECT id,tool,args,requested_by,created_at,expires_at,status,decided_by,decided_at,error "
-                "FROM approvals ORDER BY (status='ausstehend') DESC, created_at DESC LIMIT ?",
+                "FROM approvals ORDER BY (status='pending') DESC, created_at DESC LIMIT ?",
                 (limit,),
             )
         ]
 
     def pending_count(self) -> int:
         self.expire_approvals()
-        return self._q("SELECT COUNT(*) AS n FROM approvals WHERE status='ausstehend'")[0]["n"]
+        return self._q("SELECT COUNT(*) AS n FROM approvals WHERE status='pending'")[0]["n"]
 
     # --- Audit ----------------------------------------------------------
     def audit(self, actor: str, tool: str, args: dict, stage: str, outcome: str, detail: str = "") -> None:

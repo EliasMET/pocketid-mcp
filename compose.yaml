@@ -1,0 +1,38 @@
+# Example deployment. Put a reverse proxy with TLS (Caddy, Traefik, nginx, …) in front of port 8000.
+#
+#   cp .env.example .env && chmod 600 .env    # fill in
+#   mkdir -p data && sudo chown 1000:1000 data && chmod 700 data
+#   docker compose up -d
+
+services:
+  pocketid-mcp:
+    image: ghcr.io/eliasmet/pocketid-mcp:2
+    container_name: pocketid-mcp
+    restart: unless-stopped
+    env_file: .env
+    # Only reachable locally; your reverse proxy forwards https://pocketid-mcp.example.com to it.
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      # SQLite (approvals, stages, audit log) and fastmcp/ (encrypted OAuth tokens)
+      - ./data:/data
+
+    # Hardening: the image runs as 1000:1000 and works with a read-only root filesystem.
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=32m,mode=1777,uid=1000,gid=1000
+    mem_limit: 256m
+    pids_limit: 64
+
+    # If Pocket ID runs in Docker on the same host, talk to its API directly instead of
+    # going out through the internet (set POCKETID_API_URL=http://pocket-id:1411 in .env):
+    # networks: [default, pocketid]
+
+# networks:
+#   pocketid:
+#     name: pocket-id_default
+#     external: true

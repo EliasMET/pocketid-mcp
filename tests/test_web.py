@@ -32,7 +32,7 @@ def login(client, cfg, csrf="tok", pol=None, auth_age=0):
     from app import runtime
 
     store = (pol.r if pol else runtime.R).store
-    sid = store.create_session("u-elias", "elias", time.time() - auth_age, cfg.session_hours)
+    sid = store.create_session("u-alice", "alice", time.time() - auth_age, cfg.session_hours)
     data = {"sid": sid, "csrf": csrf}
     raw = base64.b64encode(json.dumps(data).encode())
     client.cookies.set("pidmcp_session", TimestampSigner(cfg.session_key).sign(raw).decode())
@@ -41,47 +41,47 @@ def login(client, cfg, csrf="tok", pol=None, auth_age=0):
 
 def test_pages_need_login(web):
     client, cfg, _ = web
-    for path in ("/freigaben", "/werkzeuge", "/audit", "/status"):
+    for path in ("/approvals", "/tools", "/audit", "/status"):
         r = client.get(path)
         assert r.status_code == 303 and r.headers["location"] == "/login", path
-    r = client.post("/werkzeuge", data={"csrf": "x", "stage_list_users": "aus"})
+    r = client.post("/tools", data={"csrf": "x", "stage_list_users": "off"})
     assert r.status_code == 303 and r.headers["location"] == "/login"
 
 
 def test_pages_render_logged_in(web):
     client, cfg, _ = web
     login(client, cfg)
-    for path in ("/freigaben", "/werkzeuge", "/audit", "/status"):
+    for path in ("/approvals", "/tools", "/audit", "/status"):
         r = client.get(path)
         assert r.status_code == 200, path
         assert "default-src 'none'" in r.headers["content-security-policy"]
         assert "form-action 'self' https://auth.example.test;" in r.headers["content-security-policy"]
-    assert "noch" in client.get("/status").text  # Ablauf des API-Schlüssels
+    assert "days left" in client.get("/status").text  # API key expiry
 
 
 def test_csrf_required(web):
     client, cfg, pol = web
-    login(client, cfg, csrf="richtig")
-    r = client.post("/werkzeuge", data={"csrf": "falsch", "stage_list_users": "aus"})
+    login(client, cfg, csrf="right")
+    r = client.post("/tools", data={"csrf": "wrong", "stage_list_users": "off"})
     assert "CSRF" in r.text
-    assert pol.stage("list_users") == "frei"
-    r = client.post("/werkzeuge", data={"csrf": "richtig", "stage_list_users": "aus"}, headers={"origin": "https://evil.test"})
-    assert "Herkunft" in r.text
-    r = client.post("/werkzeuge", data={"csrf": "richtig", "stage_list_users": "aus"}, headers={"origin": ORIGIN})
+    assert pol.stage("list_users") == "allow"
+    r = client.post("/tools", data={"csrf": "right", "stage_list_users": "off"}, headers={"origin": "https://evil.test"})
+    assert "origin" in r.text
+    r = client.post("/tools", data={"csrf": "right", "stage_list_users": "off"}, headers={"origin": ORIGIN})
     assert r.status_code == 303
-    assert pol.stage("list_users") == "aus"
+    assert pol.stage("list_users") == "off"
 
 
 def test_approve_via_web(web, fake):
     client, cfg, pol = web
     login(client, cfg, csrf="c")
-    approval_id = pol.r.store.create_approval("delete_client", {"client_id": "c-kite"}, "elias", "u-elias", 15)
-    page = client.get(f"/freigaben/{approval_id}")
-    assert page.status_code == 200 and "Kite" in page.text  # aktueller Stand des Ziels
-    r = client.post(f"/freigaben/{approval_id}", data={"csrf": "c", "action": "approve"})
+    approval_id = pol.r.store.create_approval("delete_client", {"client_id": "c-kite"}, "alice", "u-alice", 15)
+    page = client.get(f"/approvals/{approval_id}")
+    assert page.status_code == 200 and "Kite" in page.text  # current state of the target
+    r = client.post(f"/approvals/{approval_id}", data={"csrf": "c", "action": "approve"})
     assert r.status_code == 303
     assert "c-kite" not in fake.clients
-    assert pol.r.store.get_approval(approval_id)["status"] == "erledigt"
+    assert pol.r.store.get_approval(approval_id)["status"] == "done"
 
 
 def test_healthz(web):
@@ -93,12 +93,12 @@ def test_healthz(web):
 def test_approve_needs_fresh_passkey(web, fake):
     client, cfg, pol = web
     login(client, cfg, csrf="c", auth_age=3600)
-    approval_id = pol.r.store.create_approval("delete_client", {"client_id": "c-kite"}, "elias", "u-elias", 15)
-    assert "Mit Passkey bestätigen" in client.get(f"/freigaben/{approval_id}").text
-    r = client.post(f"/freigaben/{approval_id}", data={"csrf": "c", "action": "approve"})
+    approval_id = pol.r.store.create_approval("delete_client", {"client_id": "c-kite"}, "alice", "u-alice", 15)
+    assert "Confirm with passkey" in client.get(f"/approvals/{approval_id}").text
+    r = client.post(f"/approvals/{approval_id}", data={"csrf": "c", "action": "approve"})
     assert r.status_code == 303 and r.headers["location"] == "/login?reauth=1"
     assert "c-kite" in fake.clients
-    assert pol.r.store.get_approval(approval_id)["status"] == "ausstehend"
+    assert pol.r.store.get_approval(approval_id)["status"] == "pending"
 
 
 def test_logout_kills_session(web):
@@ -108,7 +108,7 @@ def test_logout_kills_session(web):
     assert client.get("/audit").status_code == 200
     client.post("/logout", data={"csrf": "c"}, headers={"origin": ORIGIN})
     assert pol.r.store.get_session(sid, 8) is None
-    client.cookies.set("pidmcp_session", cookie)  # altes Cookie wiederverwenden
+    client.cookies.set("pidmcp_session", cookie)  # reuse old cookie
     assert client.get("/audit").status_code == 303
 
 

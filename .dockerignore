@@ -1,7 +1,12 @@
 .venv
 .git
+.github
 tests
-deploy
+scripts
 *.md
+.env
+.env.*
+compose.yaml
+data
 __pycache__
 .pytest_cache

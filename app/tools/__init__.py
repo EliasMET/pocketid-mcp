@@ -1,16 +1,16 @@
-"""Werkzeug-Register: jede Funktion meldet Bereich, Art und Standard-Stufe an."""
+"""Tool registry: every tool declares its area, whether it only reads, and its default stage."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Callable
 
-FREI = "frei"
-RUECKFRAGE = "rueckfrage"
-FREIGABE = "freigabe"
-AUS = "aus"
-STAGES = (FREI, RUECKFRAGE, FREIGABE, AUS)
-STAGE_LABELS = {FREI: "frei", RUECKFRAGE: "Rückfrage", FREIGABE: "Freigabe", AUS: "aus"}
+ALLOW = "allow"
+CONFIRM = "confirm"
+APPROVAL = "approval"
+OFF = "off"
+STAGES = (ALLOW, CONFIRM, APPROVAL, OFF)
+STAGE_LABELS = {ALLOW: "Allow", CONFIRM: "Confirm", APPROVAL: "Approval", OFF: "Off"}
 
 
 @dataclass(frozen=True)
@@ -20,8 +20,8 @@ class ToolSpec:
     read_only: bool
     default_stage: str
     fn: Callable[..., Any]
-    fixed: bool = False  # Stufe nicht änderbar (z. B. freigabe_status)
-    target: str | None = None  # Argument, dessen aktueller Stand auf der Freigabe-Seite gezeigt wird
+    fixed: bool = False  # stage cannot be changed (e.g. approval_status)
+    target: str | None = None  # argument whose current state is shown on the approval page
 
 
 SPECS: dict[str, ToolSpec] = {}
@@ -36,6 +36,6 @@ def spec(area: str, *, read_only: bool, stage: str, fixed: bool = False, target:
 
 
 def load_all() -> dict[str, ToolSpec]:
-    from . import clients, groups, users, status  # noqa: F401  (registrieren sich beim Import)
+    from . import clients, groups, users, status  # noqa: F401  (register on import)
 
     return SPECS
