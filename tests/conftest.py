@@ -19,7 +19,7 @@ ADMINS = "g-admins"
 
 
 class FakePocketID:
-    """Kleiner In-Memory-Nachbau der benötigten Pocket-ID-Routen."""
+    """Kleiner In-Memory-Nachbau der benötigten Pocket-ID-Routen (API von Pocket ID v3: Verwaltung unter /api/admin)."""
 
     def __init__(self):
         self.groups = {
@@ -65,6 +65,11 @@ class FakePocketID:
     def handler(self, request: httpx.Request) -> httpx.Response:
         assert request.headers["X-API-Key"] == "test-key"
         path = request.url.path.removeprefix("/api")
+        # v3: Verwaltung liegt unter /admin (außer /api-keys); alte v2-Pfade gibt es nicht mehr
+        if path != "/api-keys":
+            if not path.startswith("/admin/"):
+                return httpx.Response(404, json={"title": "Not Found", "status": 404, "detail": f"no route {path}"})
+            path = path.removeprefix("/admin")
         method = request.method
         body = json.loads(request.content) if request.content and request.headers.get("content-type", "").startswith("application/json") else None
         self.calls.append((method, path, body))
@@ -90,7 +95,7 @@ class FakePocketID:
                 return ok({"error": "not found"}, 404)
             if method == "GET":
                 return ok(self._user_out(self.users[uid]))
-            if method == "PUT":
+            if method == "PATCH":
                 self.users[uid].update(body)
                 return ok(self.users[uid] | {"userGroups": []})  # wie Pocket ID: ohne Gruppen
             if method == "DELETE":
@@ -114,19 +119,28 @@ class FakePocketID:
         if m := re.fullmatch(r"/user-groups/([^/]+)", path):
             g = self.groups[m[1]]
             if method == "GET":
-                return ok(g | {"users": [self.users[u] for u in g["users"]], "allowedOidcClients": []})
+                allowed = [{"id": c["id"], "name": c["name"]} for c in self.clients.values() if m[1] in c["allowedGroups"]]
+                return ok(g | {"users": [self.users[u] for u in g["users"]], "allowedClients": allowed})
             if method == "DELETE":
                 del self.groups[m[1]]
                 return httpx.Response(204)
-            if method == "PUT":
+            if method == "PATCH":
                 g.update(body)
                 return ok(g)
         if (m := re.fullmatch(r"/user-groups/([^/]+)/users", path)) and method == "PUT":
             self.groups[m[1]]["users"] = list(body["userIds"])
             return ok(self.groups[m[1]])
-        if path == "/oidc/clients" and method == "GET":
+        if (m := re.fullmatch(r"/user-groups/([^/]+)/allowed-clients", path)) and method == "PUT":
+            for c in self.clients.values():
+                if m[1] in c["allowedGroups"] and c["id"] not in body["clientIds"]:
+                    c["allowedGroups"].remove(m[1])
+            for cid in body["clientIds"]:
+                if m[1] not in self.clients[cid]["allowedGroups"]:
+                    self.clients[cid]["allowedGroups"].append(m[1])
+            return ok(self.groups[m[1]])
+        if path == "/clients" and method == "GET":
             return ok(self._page([self._client_out(c) for c in self.clients.values()]))
-        if path == "/oidc/clients" and method == "POST":
+        if path == "/clients" and method == "POST":
             cid = body.get("id") or str(uuid.uuid4())
             c = self._client(cid, body["name"], [])
             c.update({k: v for k, v in body.items() if k != "id"})
@@ -135,24 +149,24 @@ class FakePocketID:
             if not body["isPublic"]:
                 out["createdSecret"] = {"id": "s1", "secret": "SUPERSECRETVALUE"}
             return ok(out, 201)
-        if m := re.fullmatch(r"/oidc/clients/([^/]+)", path):
+        if m := re.fullmatch(r"/clients/([^/]+)", path):
             if m[1] not in self.clients:
                 return ok({"error": "not found"}, 404)
             c = self.clients[m[1]]
             if method == "GET":
                 return ok(self._client_out(c))
-            if method == "PUT":
+            if method == "PATCH":  # JSON Merge Patch: nur die gesendeten Felder ändern sich
                 c.update({k: v for k, v in body.items() if k not in ("logoUrl", "darkLogoUrl")})
-                if not body["isGroupRestricted"]:
+                if body.get("isGroupRestricted") is False:
                     c["allowedGroups"] = []
                 return ok(self._client_out(c))
             if method == "DELETE":
                 del self.clients[m[1]]
                 return httpx.Response(204)
-        if (m := re.fullmatch(r"/oidc/clients/([^/]+)/allowed-user-groups", path)) and method == "PUT":
+        if (m := re.fullmatch(r"/clients/([^/]+)/allowed-user-groups", path)) and method == "PUT":
             self.clients[m[1]]["allowedGroups"] = list(body["userGroupIds"])
             return ok(self._client_out(self.clients[m[1]]))
-        if (m := re.fullmatch(r"/oidc/clients/([^/]+)/secrets", path)) and method == "POST":
+        if (m := re.fullmatch(r"/clients/([^/]+)/secrets", path)) and method == "POST":
             return ok({"id": "s2", "secret": "ANOTHERSECRET999"}, 201)
         if path == "/api-keys" and method == "GET":
             return ok(self._page([{"id": "k1", "name": "pocketid-mcp", "expiresAt": "2027-11-19T00:00:00Z"}]))

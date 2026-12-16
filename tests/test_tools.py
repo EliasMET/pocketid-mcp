@@ -157,6 +157,23 @@ async def test_update_client_keeps_groups(server, fake):
     assert fake.clients["c-kite"]["name"] == "Kite 2"
 
 
+async def test_update_client_sends_only_changes(server, fake):
+    """v3: Änderungen per JSON Merge Patch, damit neue Felder (z. B. claimMappingPolicyId) unberührt bleiben."""
+    mcp, _ = server
+    res = await call(mcp, "update_client", client_id="c-kite", name="Kite 2", description="Notiz")
+    assert not res.is_error, text(res)
+    method, path, body = fake.calls[-1]
+    assert (method, path, body) == ("PATCH", "/clients/c-kite", {"name": "Kite 2", "notes": "Notiz"})
+    assert all(not p.startswith("/oidc/") for _, p, _ in fake.calls)
+
+
+async def test_update_user_sends_only_changes(server, fake):
+    mcp, _ = server
+    res = await call(mcp, "update_user", user_id="u-bob", display_name="Bobby")
+    assert not res.is_error, text(res)
+    assert ("PATCH", "/users/u-bob", {"displayName": "Bobby"}) in fake.calls
+
+
 async def test_wrong_group_denied(server, claims):
     mcp, _ = server
     claims["groups"] = ["dateien"]

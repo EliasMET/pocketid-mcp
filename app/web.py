@@ -300,7 +300,7 @@ def register_web(mcp: Any, policy: Policy) -> None:
     async def healthz(request: Request) -> Response:
         if time.time() - health_cache["ts"] > 60:
             try:
-                await r.api.get("/users", **{"pagination[limit]": 1})
+                await r.api.get("/admin/users", **{"pagination[limit]": 1})
                 health_cache["ok"] = True
             except PocketIDError:
                 health_cache["ok"] = False
@@ -313,23 +313,23 @@ async def current_target(policy: Policy, tool: str, args: dict) -> tuple[Any, st
     r = policy.r
     try:
         if "client_id" in args and tool != "create_client":
-            c = await r.api.get(f"/oidc/clients/{args['client_id']}")
+            c = await r.api.get(f"/admin/clients/{args['client_id']}")
             c.pop("credentials", None)
             return c, ""
         if "user_id" in args:
             uid = await r.resolve_user_id(args["user_id"])
-            u = await r.api.get(f"/users/{uid}")
+            u = await r.api.get(f"/admin/users/{uid}")
             return {k: u.get(k) for k in ("id", "username", "displayName", "email", "isAdmin", "disabled")} | {
                 "groups": [g["name"] for g in u.get("userGroups") or []]
             }, ""
         if "group_id" in args:
             gid = (await r.resolve_group_ids([args["group_id"]]))[0]
-            g = await r.api.get(f"/user-groups/{gid}")
+            g = await r.api.get(f"/admin/user-groups/{gid}")
             return {
                 "id": g["id"],
                 "name": g["name"],
                 "members": [u["username"] for u in g.get("users") or []],
-                "allowedOidcClients": [c["name"] for c in g.get("allowedOidcClients") or []],
+                "allowedOidcClients": [c["name"] for c in (g.get("allowedClients") or g.get("allowedOidcClients")) or []],
             }, ""
     except (PocketIDError, ValueError) as exc:
         return None, str(exc)

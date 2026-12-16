@@ -22,7 +22,7 @@ class Runtime:
     async def groups(self, fresh: bool = False) -> list[dict]:
         ts, data = self._groups_cache
         if fresh or time.time() - ts > 60:
-            data = await self.api.list_all("/user-groups")
+            data = await self.api.list_all("/admin/user-groups")
             self._groups_cache = (time.time(), data)
         return data
 
@@ -53,13 +53,13 @@ class Runtime:
         from .pocketid import PocketIDError, q
 
         try:
-            user = await self.api.get(f"/users/{q(name_or_id)}")
+            user = await self.api.get(f"/admin/users/{q(name_or_id)}")
             if isinstance(user, dict) and user.get("id") == name_or_id:
                 return user["id"]
         except PocketIDError as exc:
             if exc.status not in (400, 404):
                 raise
-        users = await self.api.list_all("/users", search=name_or_id)
+        users = await self.api.list_all("/admin/users", search=name_or_id)
         for u in users:
             if name_or_id in (u["id"], u["username"]):
                 return u["id"]

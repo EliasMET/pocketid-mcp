@@ -1,4 +1,4 @@
-"""Dünner Client für die Pocket-ID-Admin-API (X-API-Key)."""
+"""Dünner Client für die Pocket-ID-Admin-API (X-API-Key). Seit Pocket ID v3 liegt die Verwaltung unter /api/admin."""
 
 from __future__ import annotations
 
@@ -46,7 +46,8 @@ class PocketID:
         if resp.status_code >= 400:
             try:
                 body = resp.json()
-                msg = body.get("error") or body.get("message") or str(body)
+                # v3: RFC-7807-Problem (title/detail), v2: error/message
+                msg = body.get("detail") or body.get("error") or body.get("message") or body.get("title") or str(body)
             except ValueError:
                 msg = resp.text[:300]
             raise PocketIDError(resp.status_code, str(msg))
@@ -65,6 +66,10 @@ class PocketID:
 
     async def put(self, path: str, json: Any = None) -> Any:
         return await self.request("PUT", path, json=json)
+
+    async def patch(self, path: str, json: Any = None) -> Any:
+        """JSON Merge Patch (Pocket ID v3): nur die gesendeten Felder ändern sich."""
+        return await self.request("PATCH", path, json=json)
 
     async def delete(self, path: str) -> Any:
         return await self.request("DELETE", path)

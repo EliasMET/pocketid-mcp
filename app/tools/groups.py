@@ -20,7 +20,7 @@ async def _gid(group: str) -> str:
 @spec(A, read_only=True, stage=FREI)
 async def list_groups(search: str | None = None) -> dict:
     """Listet alle Benutzergruppen (ID, Name, Anzeigename, Anzahl Mitglieder)."""
-    items = await rt().api.list_all("/user-groups", search=search)
+    items = await rt().api.list_all("/admin/user-groups", search=search)
     return {
         "groups": [
             {k: g.get(k) for k in ("id", "name", "friendlyName", "userCount")} for g in items
@@ -32,14 +32,14 @@ async def list_groups(search: str | None = None) -> dict:
 @spec(A, read_only=True, stage=FREI)
 async def get_group(group_id: Annotated[str, Field(description="Gruppen-ID oder -Name")]) -> dict:
     """Zeigt eine Gruppe mit Mitgliedern, erlaubten Clients und eigenen Claims."""
-    g = await rt().api.get(f"/user-groups/{q(await _gid(group_id))}")
+    g = await rt().api.get(f"/admin/user-groups/{q(await _gid(group_id))}")
     return {
         "id": g["id"],
         "name": g["name"],
         "friendlyName": g.get("friendlyName"),
         "customClaims": g.get("customClaims") or [],
         "members": [{"id": u["id"], "username": u["username"]} for u in g.get("users") or []],
-        "allowedOidcClients": [{"id": c["id"], "name": c["name"]} for c in g.get("allowedOidcClients") or []],
+        "allowedOidcClients": [{"id": c["id"], "name": c["name"]} for c in (g.get("allowedClients") or g.get("allowedOidcClients")) or []],
     }
 
 
@@ -52,9 +52,9 @@ async def get_custom_claims(
     r = rt()
     if target == "user":
         uid = await r.resolve_user_id(target_id)
-        obj = await r.api.get(f"/users/{q(uid)}")
+        obj = await r.api.get(f"/admin/users/{q(uid)}")
     else:
-        obj = await r.api.get(f"/user-groups/{q(await _gid(target_id))}")
+        obj = await r.api.get(f"/admin/user-groups/{q(await _gid(target_id))}")
     return {"target": target, "id": obj["id"], "customClaims": obj.get("customClaims") or []}
 
 
@@ -65,7 +65,7 @@ async def create_group(
 ) -> dict:
     """Legt eine neue Benutzergruppe an."""
     r = rt()
-    g = await r.api.post("/user-groups", json={"name": name, "friendlyName": friendly_name})
+    g = await r.api.post("/admin/user-groups", json={"name": name, "friendlyName": friendly_name})
     r.invalidate_groups()
     return {k: g.get(k) for k in ("id", "name", "friendlyName")}
 
@@ -79,9 +79,8 @@ async def update_group(
     """Benennt eine Gruppe um (technischer Name und/oder Anzeigename)."""
     r = rt()
     gid = await _gid(group_id)
-    current = await r.api.get(f"/user-groups/{q(gid)}")
-    body = {"name": name or current["name"], "friendlyName": friendly_name or current["friendlyName"]}
-    g = await r.api.put(f"/user-groups/{q(gid)}", json=body)
+    body = {k: v for k, v in {"name": name, "friendlyName": friendly_name}.items() if v}
+    g = await r.api.patch(f"/admin/user-groups/{q(gid)}", json=body) if body else await r.api.get(f"/admin/user-groups/{q(gid)}")
     r.invalidate_groups()
     return {k: g.get(k) for k in ("id", "name", "friendlyName")}
 
@@ -97,10 +96,10 @@ async def set_custom_claims(
     body = [{"key": k, "value": v} for k, v in claims.items()]
     if target == "user":
         tid = await r.resolve_user_id(target_id)
-        res = await r.api.put(f"/custom-claims/user/{q(tid)}", json=body)
+        res = await r.api.put(f"/admin/custom-claims/user/{q(tid)}", json=body)
     else:
         tid = await _gid(target_id)
-        res = await r.api.put(f"/custom-claims/user-group/{q(tid)}", json=body)
+        res = await r.api.put(f"/admin/custom-claims/user-group/{q(tid)}", json=body)
     return {"target": target, "id": tid, "customClaims": res}
 
 
@@ -109,7 +108,7 @@ async def delete_group(group_id: Annotated[str, Field(description="Gruppen-ID od
     """Löscht eine Gruppe. Clients, die nur diese Gruppe erlauben, sperren danach alle aus."""
     r = rt()
     gid = await _gid(group_id)
-    await r.api.delete(f"/user-groups/{q(gid)}")
+    await r.api.delete(f"/admin/user-groups/{q(gid)}")
     r.invalidate_groups()
     return {"ok": True, "deleted": gid}
 
@@ -123,7 +122,7 @@ async def set_group_members(
     r = rt()
     gid = await _gid(group_id)
     ids = [await r.resolve_user_id(u) for u in users]
-    await r.api.put(f"/user-groups/{q(gid)}/users", json={"userIds": ids})
+    await r.api.put(f"/admin/user-groups/{q(gid)}/users", json={"userIds": ids})
     r.invalidate_groups()
     return {"ok": True, "group_id": gid, "members": users}
 
@@ -136,5 +135,5 @@ async def set_group_allowed_clients(
     """Legt fest, bei welchen OIDC-Clients diese Gruppe erlaubt ist (ersetzt die bisherige Liste)."""
     r = rt()
     gid = await _gid(group_id)
-    await r.api.put(f"/user-groups/{q(gid)}/allowed-oidc-clients", json={"oidcClientIds": client_ids})
+    await r.api.put(f"/admin/user-groups/{q(gid)}/allowed-clients", json={"clientIds": client_ids})
     return {"ok": True, "group_id": gid, "allowed_clients": client_ids}

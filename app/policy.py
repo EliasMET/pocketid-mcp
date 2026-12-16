@@ -211,7 +211,7 @@ class Policy:
                 raise Forbidden("Der eigene Client des MCP ist geschützt")
             # Vergleich mit der ID, die Pocket ID tatsächlich auflöst
             try:
-                found = await self.r.api.get(f"/oidc/clients/{q(cid)}")
+                found = await self.r.api.get(f"/admin/clients/{q(cid)}")
             except PocketIDError:
                 found = None
             if isinstance(found, dict) and str(found.get("id", "")).lower() == own.lower():
@@ -219,8 +219,8 @@ class Policy:
         if name == "set_group_allowed_clients":
             try:
                 gid = (await self.r.resolve_group_ids([args["group_id"]]))[0]
-                current = await self.r.api.get(f"/user-groups/{q(gid)}")
-                had_own = any(c.get("id") == own for c in current.get("allowedOidcClients") or [])
+                current = await self.r.api.get(f"/admin/user-groups/{q(gid)}")
+                had_own = any(c.get("id") == own for c in (current.get("allowedClients") or current.get("allowedOidcClients")) or [])
             except (ValueError, PocketIDError):
                 had_own = None
             wants_own = any(c.lower() == own.lower() for c in args.get("client_ids") or [])
